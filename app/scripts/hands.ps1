@@ -1,0 +1,1127 @@
+# ULTRON hands: lets Ultron see the screen and use the mouse and keyboard on Windows.
+# Started by Ultron's core; reads one JSON request per line on stdin and answers on stdout.
+# Keep this file ASCII-only Windows PowerShell 5.1. The C# below is compiled by Add-Type: C# 5 only
+# (no $"", ?., => members, out var or tuples).
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$source = @'
+// ULTRON_HANDS_CS_BEGIN
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Automation;
+
+public static class UltronHands
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct HARDWAREINPUT { public uint uMsg; public ushort wParamL; public ushort wParamH; }
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct INPUTUNION
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct INPUT { public uint type; public INPUTUNION u; }
+
+    delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+
+    const uint INPUT_MOUSE = 0;
+    const uint INPUT_KEYBOARD = 1;
+    const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+    const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+    const uint MOUSEEVENTF_WHEEL = 0x0800;
+    const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+    const uint KEYEVENTF_KEYUP = 0x0002;
+    const uint KEYEVENTF_UNICODE = 0x0004;
+    const int CORNER = 2;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("user32.dll")]
+    static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")]
+    static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    [DllImport("user32.dll")]
+    static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")]
+    static extern bool IsHungAppWindow(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowTextLength(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr h, StringBuilder name, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")]
+    static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT value, int size);
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out int value, int size);
+
+    public static void Init()
+    {
+        try
+        {
+            if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware();
+        }
+        catch (EntryPointNotFoundException)
+        {
+            SetProcessDPIAware();
+        }
+    }
+
+    // primary left, top, width, height, then the whole virtual desktop
+    public static int[] Screen()
+    {
+        return new int[] { 0, 0, GetSystemMetrics(0), GetSystemMetrics(1), GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79) };
+    }
+
+    // ---- Seeing the screen ----
+
+    // Saves the screen area as PNG or JPEG at outW x outH and returns a 32x18 grayscale
+    // thumbnail (base64), so Ultron can tell cheaply whether anything changed.
+    public static string Capture(string path, int left, int top, int width, int height, int outW, int outH, string format, int quality)
+    {
+        using (Bitmap bmp = Grab(left, top, width, height))
+        {
+            string thumb = Thumb(bmp);
+            if (outW == width && outH == height)
+            {
+                Save(bmp, path, format, quality);
+                return thumb;
+            }
+            using (Bitmap small = Resize(bmp, outW, outH))
+            {
+                Save(small, path, format, quality);
+            }
+            return thumb;
+        }
+    }
+
+    static Bitmap Grab(int left, int top, int width, int height)
+    {
+        if (width < 1 || height < 1) throw new Exception("That screen area is empty.");
+        Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+        try
+        {
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.CopyFromScreen(left, top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
+            }
+            return bmp;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            bmp.Dispose();
+            // CopyFromScreen fails while the PC is locked or a secure prompt (UAC) is up
+            throw new Exception("Can't see the screen right now: the PC may be locked or showing a security prompt.");
+        }
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
+    }
+
+    static Bitmap Resize(Image src, int w, int h)
+    {
+        Bitmap dst = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+        using (Graphics g = Graphics.FromImage(dst))
+        using (ImageAttributes edges = new ImageAttributes())
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+            edges.SetWrapMode(WrapMode.TileFlipXY); // no dark fringe along the edges
+            g.DrawImage(src, new Rectangle(0, 0, w, h), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, edges);
+        }
+        return dst;
+    }
+
+    static ImageCodecInfo jpegCodec;
+
+    static void Save(Bitmap bmp, string path, string format, int quality)
+    {
+        if (format != "jpeg" && format != "jpg")
+        {
+            bmp.Save(path, ImageFormat.Png);
+            return;
+        }
+        if (jpegCodec == null)
+        {
+            foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders())
+            {
+                if (c.MimeType == "image/jpeg") jpegCodec = c;
+            }
+        }
+        using (EncoderParameters ps = new EncoderParameters(1))
+        {
+            ps.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Math.Max(1, Math.Min(100, quality)));
+            bmp.Save(path, jpegCodec, ps);
+        }
+    }
+
+    // Average brightness of a 32 x 18 grid of cells (every other pixel on big screens).
+    static string Thumb(Bitmap src)
+    {
+        int w = src.Width, h = src.Height;
+        int step = (long)w * h > 2500000 ? 2 : 1;
+        long[] sum = new long[32 * 18];
+        int[] count = new int[32 * 18];
+        int[] col = new int[w];
+        for (int x = 0; x < w; x++) col[x] = x * 32 / w;
+        BitmapData d = src.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try
+        {
+            byte[] row = new byte[w * 3];
+            for (int y = 0; y < h; y += step)
+            {
+                Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), row, 0, row.Length);
+                int cellRow = (y * 18 / h) * 32;
+                for (int x = 0; x < w; x += step)
+                {
+                    int i = x * 3;
+                    int cell = cellRow + col[x];
+                    sum[cell] += row[i + 2] * 299 + row[i + 1] * 587 + row[i] * 114;
+                    count[cell]++;
+                }
+            }
+        }
+        finally
+        {
+            src.UnlockBits(d);
+        }
+        byte[] gray = new byte[32 * 18];
+        for (int c = 0; c < gray.Length; c++) gray[c] = count[c] == 0 ? (byte)0 : (byte)(sum[c] / (count[c] * 1000L));
+        return Convert.ToBase64String(gray);
+    }
+
+    // A grayscale copy of a screen area (or an image file) for Windows OCR, enlarged by
+    // scale (0 = automatic) because OCR reads small screen text better when it is bigger.
+    public static UltronGrab GrabArea(int left, int top, int width, int height, double scale, int maxDim)
+    {
+        int[] a = Area(left, top, width, height);
+        using (Bitmap bmp = Grab(a[0], a[1], a[2], a[3]))
+        {
+            return Gray(bmp, scale, maxDim, a[0], a[1]);
+        }
+    }
+
+    public static UltronGrab GrabFile(string path, double scale, int maxDim)
+    {
+        using (Bitmap bmp = new Bitmap(path))
+        {
+            return Gray(bmp, scale, maxDim, 0, 0);
+        }
+    }
+
+    // The given rectangle on the desktop, or the window in front, or the primary screen.
+    static int[] Area(int left, int top, int width, int height)
+    {
+        int vl = GetSystemMetrics(76), vt = GetSystemMetrics(77);
+        int vr = vl + GetSystemMetrics(78), vb = vt + GetSystemMetrics(79);
+        int l = left, t = top, r = left + width, b = top + height;
+        if (width > 0 && height > 0)
+        {
+            // a tiny region asked for on purpose: grow it a little instead of reading the whole screen
+            if (r - l < 8) { l = Math.Min(l, vr - 8); r = l + 8; }
+            if (b - t < 8) { t = Math.Min(t, vb - 8); b = t + 8; }
+        }
+        else
+        {
+            IntPtr fg = GetForegroundWindow();
+            RECT w = new RECT();
+            if (fg != IntPtr.Zero && !IsIconic(fg)) w = Bounds(fg);
+            l = w.Left; t = w.Top; r = w.Right; b = w.Bottom;
+        }
+        l = Math.Max(l, vl); t = Math.Max(t, vt); r = Math.Min(r, vr); b = Math.Min(b, vb);
+        if (r - l < 8 || b - t < 8) return new int[] { 0, 0, GetSystemMetrics(0), GetSystemMetrics(1) };
+        return new int[] { l, t, r - l, b - t };
+    }
+
+    static UltronGrab Gray(Bitmap src, double scale, int maxDim, int left, int top)
+    {
+        double s = scale > 0 ? scale : ((long)src.Width * src.Height <= 2400000 ? 2.0 : 1.0);
+        if (maxDim > 0) s = Math.Min(s, Math.Min((double)maxDim / src.Width, (double)maxDim / src.Height));
+        int w = Math.Max(1, (int)Math.Round(src.Width * s));
+        int h = Math.Max(1, (int)Math.Round(src.Height * s));
+        UltronGrab g = new UltronGrab();
+        g.Left = left;
+        g.Top = top;
+        g.SourceWidth = src.Width;
+        g.SourceHeight = src.Height;
+        g.Width = w;
+        g.Height = h;
+        g.Scale = (double)w / src.Width;
+        g.Pixels = new byte[w * h];
+        using (Bitmap big = Resize(src, w, h))
+        {
+            BitmapData d = big.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                byte[] row = new byte[w * 3];
+                for (int y = 0; y < h; y++)
+                {
+                    Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), row, 0, row.Length);
+                    int o = y * w;
+                    for (int x = 0; x < w; x++)
+                    {
+                        int i = x * 3;
+                        g.Pixels[o + x] = (byte)((row[i + 2] * 299 + row[i + 1] * 587 + row[i] * 114) / 1000);
+                    }
+                }
+            }
+            finally
+            {
+                big.UnlockBits(d);
+            }
+        }
+        return g;
+    }
+
+    // ---- Windows ----
+
+    static string Title(IntPtr h)
+    {
+        int n = GetWindowTextLength(h);
+        if (n <= 0) return "";
+        StringBuilder s = new StringBuilder(n + 2);
+        GetWindowText(h, s, s.Capacity);
+        return s.ToString();
+    }
+
+    static string ClassOf(IntPtr h)
+    {
+        StringBuilder s = new StringBuilder(256);
+        GetClassName(h, s, s.Capacity);
+        return s.ToString();
+    }
+
+    static string ProcessName(uint pid)
+    {
+        IntPtr p = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (p == IntPtr.Zero) return "";
+        try
+        {
+            StringBuilder s = new StringBuilder(1024);
+            int size = s.Capacity;
+            if (!QueryFullProcessImageName(p, 0, s, ref size)) return "";
+            return Path.GetFileNameWithoutExtension(s.ToString());
+        }
+        finally
+        {
+            CloseHandle(p);
+        }
+    }
+
+    // Store apps live inside an ApplicationFrameHost window: name the app, not the host.
+    static uint AppPid(IntPtr h, uint pid)
+    {
+        uint found = pid;
+        EnumChildWindows(h, delegate(IntPtr child, IntPtr unused)
+        {
+            uint cp;
+            GetWindowThreadProcessId(child, out cp);
+            if (cp != pid && cp != 0)
+            {
+                found = cp;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    // The visible frame (DWM), without the invisible resize borders.
+    static RECT Bounds(IntPtr h)
+    {
+        RECT r;
+        if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) GetWindowRect(h, out r);
+        return r;
+    }
+
+    public static int[] WindowRect(IntPtr h)
+    {
+        RECT r = Bounds(h);
+        return new int[] { r.Left, r.Top, r.Right, r.Bottom };
+    }
+
+    static bool Cloaked(IntPtr h)
+    {
+        int v;
+        return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0;
+    }
+
+    // Windows sir could switch to: visible, titled, not cloaked (other desktops, suspended apps), not tool windows.
+    static bool Listed(IntPtr h)
+    {
+        if (!IsWindowVisible(h) || GetWindowTextLength(h) <= 0 || Cloaked(h)) return false;
+        if ((GetWindowLong(h, -20) & 0x80) != 0) return false; // WS_EX_TOOLWINDOW
+        string cls = ClassOf(h);
+        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return false;
+        RECT r = Bounds(h);
+        return IsIconic(h) || (r.Right - r.Left > 1 && r.Bottom - r.Top > 1);
+    }
+
+    public static IntPtr Foreground()
+    {
+        return GetForegroundWindow();
+    }
+
+    public static string WindowJson(IntPtr h)
+    {
+        StringBuilder b = new StringBuilder();
+        AppendWindow(b, h, GetForegroundWindow());
+        return b.ToString();
+    }
+
+    static void AppendWindow(StringBuilder b, IntPtr h, IntPtr fg)
+    {
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        string name = ProcessName(pid);
+        if (name == "ApplicationFrameHost")
+        {
+            uint app = AppPid(h, pid);
+            if (app != pid)
+            {
+                pid = app;
+                name = ProcessName(pid);
+            }
+        }
+        RECT r = Bounds(h);
+        b.Append("{\"hwnd\":").Append(h.ToInt64());
+        b.Append(",\"title\":").Append(Js(Title(h)));
+        b.Append(",\"process\":").Append(Js(name));
+        b.Append(",\"pid\":").Append(pid);
+        b.Append(",\"rect\":[").Append(r.Left).Append(',').Append(r.Top).Append(',').Append(r.Right).Append(',').Append(r.Bottom).Append(']');
+        b.Append(",\"minimized\":").Append(IsIconic(h) ? "true" : "false");
+        b.Append(",\"focused\":").Append(h == fg ? "true" : "false");
+        b.Append('}');
+    }
+
+    // The window in front (hwnd 0 when there is none, e.g. during a switch).
+    public static string FocusJson()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return "{\"hwnd\":0,\"title\":\"\",\"process\":\"\",\"pid\":0,\"rect\":[0,0,0,0],\"minimized\":false,\"focused\":false}";
+        return WindowJson(fg);
+    }
+
+    // Top-level windows in Z order (front first).
+    public static string WindowsJson(int max)
+    {
+        IntPtr fg = GetForegroundWindow();
+        List<IntPtr> all = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h, IntPtr unused)
+        {
+            all.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        StringBuilder b = new StringBuilder("{\"windows\":[");
+        int n = 0;
+        foreach (IntPtr h in all)
+        {
+            if (n >= max) break;
+            if (!Listed(h)) continue;
+            if (n > 0) b.Append(',');
+            AppendWindow(b, h, fg);
+            n++;
+        }
+        b.Append("]}");
+        return b.ToString();
+    }
+
+    // Brings a window to the front. Windows only lets the app sir last used take the
+    // foreground, so this tries the polite way first, then the usual workarounds.
+    public static bool FocusWindow(long handle)
+    {
+        IntPtr h = new IntPtr(handle);
+        if (!IsWindow(h)) throw new Exception("That window has closed.");
+        if (IsHungAppWindow(h)) throw new Exception("That window isn't responding.");
+        if (IsIconic(h))
+        {
+            ShowWindowAsync(h, 9); // SW_RESTORE, without waiting on the app
+            Thread.Sleep(80);
+        }
+        if (TryFront(h)) return true;
+        // An empty mouse event makes this helper the last source of input.
+        Send(new INPUT[] { Mouse(0, 0) });
+        if (TryFront(h)) return true;
+        // Alt held while switching lifts the foreground lock. An unassigned key (0xE8) tapped
+        // while Alt is down keeps the Alt release from opening a menu bar.
+        Key(0x12, false);
+        Key(0xE8, false);
+        Key(0xE8, true);
+        bool ok = TryFront(h);
+        Key(0x12, true);
+        if (ok) return true;
+        // Last resort: share input state with the window in front for a moment.
+        uint unused;
+        uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out unused);
+        uint me = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+        try
+        {
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(me, fgThread, false);
+        }
+        Thread.Sleep(60);
+        return IsFront(h);
+    }
+
+    static bool TryFront(IntPtr h)
+    {
+        SetForegroundWindow(h);
+        Thread.Sleep(40);
+        return IsFront(h);
+    }
+
+    static bool IsFront(IntPtr h)
+    {
+        IntPtr fg = GetForegroundWindow();
+        return fg == h || GetAncestor(fg, 3) == h; // GA_ROOTOWNER: a dialog of that window counts
+    }
+
+    // ---- JSON for big answers (ConvertTo-Json is slow); pure ASCII so any console survives it ----
+
+    public static string Js(string s)
+    {
+        if (s == null) return "null";
+        StringBuilder b = new StringBuilder(s.Length + 2);
+        b.Append('"');
+        foreach (char c in s)
+        {
+            if (c == '"') b.Append("\\\"");
+            else if (c == '\\') b.Append("\\\\");
+            else if (c < 0x20 || c > 0x7e) b.Append("\\u").Append(((int)c).ToString("x4"));
+            else b.Append(c);
+        }
+        b.Append('"');
+        return b.ToString();
+    }
+
+    // ---- The mouse and keyboard ----
+
+    public static int[] Cursor()
+    {
+        POINT p;
+        GetCursorPos(out p);
+        return new int[] { p.X, p.Y };
+    }
+
+    // Glides the cursor so sir can see where Ultron is going.
+    public static void Move(int x, int y, bool smooth)
+    {
+        if (smooth)
+        {
+            POINT p;
+            GetCursorPos(out p);
+            int steps = 14;
+            for (int i = 1; i < steps; i++)
+            {
+                double t = (double)i / steps;
+                double e = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
+                SetCursorPos((int)Math.Round(p.X + (x - p.X) * e), (int)Math.Round(p.Y + (y - p.Y) * e));
+                Thread.Sleep(12);
+            }
+        }
+        SetCursorPos(x, y);
+    }
+
+    static INPUT Mouse(uint flags, uint data)
+    {
+        INPUT i = new INPUT();
+        i.type = INPUT_MOUSE;
+        i.u.mi.dwFlags = flags;
+        i.u.mi.mouseData = data;
+        return i;
+    }
+
+    static void Send(INPUT[] inputs)
+    {
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    static uint DownFlag(string button)
+    {
+        if (button == "right") return MOUSEEVENTF_RIGHTDOWN;
+        if (button == "middle") return MOUSEEVENTF_MIDDLEDOWN;
+        return MOUSEEVENTF_LEFTDOWN;
+    }
+
+    static uint UpFlag(string button)
+    {
+        if (button == "right") return MOUSEEVENTF_RIGHTUP;
+        if (button == "middle") return MOUSEEVENTF_MIDDLEUP;
+        return MOUSEEVENTF_LEFTUP;
+    }
+
+    public static void Down(string button) { Send(new INPUT[] { Mouse(DownFlag(button), 0) }); }
+
+    public static void Up(string button) { Send(new INPUT[] { Mouse(UpFlag(button), 0) }); }
+
+    public static void Click(string button, int count, int[] hold)
+    {
+        if (hold != null) { foreach (int vk in hold) Key((ushort)vk, false); }
+        for (int i = 0; i < count; i++)
+        {
+            Send(new INPUT[] { Mouse(DownFlag(button), 0), Mouse(UpFlag(button), 0) });
+            if (i < count - 1) Thread.Sleep(45);
+        }
+        if (hold != null) { for (int i = hold.Length - 1; i >= 0; i--) Key((ushort)hold[i], true); }
+    }
+
+    public static void Wheel(int dx, int dy)
+    {
+        if (dy != 0) Send(new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, unchecked((uint)(dy * 120))) });
+        if (dx != 0) Send(new INPUT[] { Mouse(MOUSEEVENTF_HWHEEL, unchecked((uint)(dx * 120))) });
+    }
+
+    static bool Extended(ushort vk)
+    {
+        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C || vk == 0x5D;
+    }
+
+    static void Key(ushort vk, bool up)
+    {
+        INPUT i = new INPUT();
+        i.type = INPUT_KEYBOARD;
+        i.u.ki.wVk = vk;
+        uint flags = up ? KEYEVENTF_KEYUP : 0;
+        if (Extended(vk)) flags |= KEYEVENTF_EXTENDEDKEY;
+        i.u.ki.dwFlags = flags;
+        Send(new INPUT[] { i });
+    }
+
+    public static void Keys(int[] vks)
+    {
+        foreach (int vk in vks) { Key((ushort)vk, false); Thread.Sleep(10); }
+        for (int i = vks.Length - 1; i >= 0; i--) { Key((ushort)vks[i], true); Thread.Sleep(10); }
+    }
+
+    static bool InCorner()
+    {
+        POINT p;
+        GetCursorPos(out p);
+        return p.X <= CORNER && p.Y <= CORNER;
+    }
+
+    // Types text. Long text takes a while, so sir's emergency stop (pushing the mouse into
+    // the top-left corner) also works in the middle of typing.
+    public static void Text(string text)
+    {
+        bool cornerAtStart = InCorner();
+        int n = 0;
+        foreach (char c in text)
+        {
+            if (!cornerAtStart && (++n % 8) == 0 && InCorner())
+            {
+                throw new Exception("Stopped: sir moved the mouse into the top-left corner (the emergency stop). Ask sir before using the mouse or keyboard again.");
+            }
+            if (c == '\r') continue;
+            if (c == '\n') { Key(0x0D, false); Key(0x0D, true); continue; }
+            if (c == '\t') { Key(0x09, false); Key(0x09, true); continue; }
+            INPUT down = new INPUT();
+            down.type = INPUT_KEYBOARD;
+            down.u.ki.wScan = c;
+            down.u.ki.dwFlags = KEYEVENTF_UNICODE;
+            INPUT up = new INPUT();
+            up.type = INPUT_KEYBOARD;
+            up.u.ki.wScan = c;
+            up.u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            Send(new INPUT[] { down, up });
+            Thread.Sleep(5);
+        }
+    }
+}
+
+// A grayscale copy of part of the screen, ready for Windows OCR.
+public class UltronGrab
+{
+    public byte[] Pixels;
+    public int Width;
+    public int Height;
+    public double Scale;
+    public int Left;
+    public int Top;
+    public int SourceWidth;
+    public int SourceHeight;
+}
+
+// Collects OCR words into lines with screen rectangles, and writes them as JSON.
+public class UltronOcrText
+{
+    readonly UltronGrab grab;
+    readonly StringBuilder json = new StringBuilder("{\"lines\":[");
+    StringBuilder text;
+    StringBuilder words;
+    int lines;
+    int left, top, right, bottom;
+
+    public UltronOcrText(UltronGrab g)
+    {
+        grab = g;
+    }
+
+    public void Line()
+    {
+        Flush();
+        text = new StringBuilder();
+        words = new StringBuilder();
+        left = top = int.MaxValue;
+        right = bottom = int.MinValue;
+    }
+
+    public void Word(string w, double x, double y, double width, double height)
+    {
+        if (text == null) Line();
+        int l = grab.Left + (int)Math.Floor(x / grab.Scale);
+        int t = grab.Top + (int)Math.Floor(y / grab.Scale);
+        int r = grab.Left + (int)Math.Ceiling((x + width) / grab.Scale);
+        int b = grab.Top + (int)Math.Ceiling((y + height) / grab.Scale);
+        if (text.Length > 0)
+        {
+            text.Append(' ');
+            words.Append(',');
+        }
+        text.Append(w);
+        words.Append("{\"text\":").Append(UltronHands.Js(w)).Append(",\"rect\":[").Append(l).Append(',').Append(t).Append(',').Append(r).Append(',').Append(b).Append("]}");
+        left = Math.Min(left, l);
+        top = Math.Min(top, t);
+        right = Math.Max(right, r);
+        bottom = Math.Max(bottom, b);
+    }
+
+    void Flush()
+    {
+        if (text == null || text.Length == 0) return;
+        if (lines++ > 0) json.Append(',');
+        json.Append("{\"text\":").Append(UltronHands.Js(text.ToString()));
+        json.Append(",\"rect\":[").Append(left).Append(',').Append(top).Append(',').Append(right).Append(',').Append(bottom).Append(']');
+        json.Append(",\"words\":[").Append(words.ToString()).Append("]}");
+        text = null;
+    }
+
+    public string Json(int ms)
+    {
+        Flush();
+        json.Append("],\"ms\":").Append(ms);
+        json.Append(",\"area\":[").Append(grab.Left).Append(',').Append(grab.Top).Append(',').Append(grab.Left + grab.SourceWidth).Append(',').Append(grab.Top + grab.SourceHeight).Append("]}");
+        return json.ToString();
+    }
+}
+
+// UI Automation: the controls of the window in front as a short numbered list, so Ultron
+// can read and click an app without a picture. Runs on its own MTA thread with a time limit,
+// because a slow app must never freeze the helper.
+public static class UltronUia
+{
+    class Item
+    {
+        public int Index;
+        public int Rank;
+        public int Kind;
+        public string Type;
+        public string Name;
+        public string Value;
+        public int L, T, R, B;
+        public bool Disabled;
+        public bool Focused;
+    }
+
+    public static string Observe(int max, bool all, int timeoutMs)
+    {
+        IntPtr fg = UltronHands.Foreground();
+        if (fg == IntPtr.Zero) throw new Exception("No window is in front right now.");
+        string window = UltronHands.WindowJson(fg);
+        int[] wr = UltronHands.WindowRect(fg);
+        Stopwatch sw = Stopwatch.StartNew();
+        string body = null;
+        Exception error = null;
+        Thread worker = new Thread(delegate()
+        {
+            try { body = Scan(fg, wr, Math.Max(0, max), all); }
+            catch (Exception e) { error = e; }
+        });
+        worker.IsBackground = true;
+        worker.SetApartmentState(ApartmentState.MTA);
+        worker.Start();
+        if (!worker.Join(timeoutMs)) throw new Exception("The window in front took too long to list its controls. Try read_text or a screenshot.");
+        if (error != null) throw new Exception("Couldn't list the controls of the window in front (" + error.Message + ")");
+        return "{\"window\":" + window + "," + body + ",\"ms\":" + sw.ElapsedMilliseconds + "}";
+    }
+
+    static string Scan(IntPtr hwnd, int[] wr, int max, bool all)
+    {
+        AutomationElement root = AutomationElement.FromHandle(hwnd);
+        CacheRequest cr = new CacheRequest();
+        cr.AutomationElementMode = AutomationElementMode.None;
+        cr.TreeScope = TreeScope.Element;
+        cr.Add(AutomationElement.ControlTypeProperty);
+        cr.Add(AutomationElement.NameProperty);
+        cr.Add(AutomationElement.BoundingRectangleProperty);
+        cr.Add(AutomationElement.IsEnabledProperty);
+        cr.Add(AutomationElement.HasKeyboardFocusProperty);
+        cr.Add(AutomationElement.IsPasswordProperty);
+        cr.Add(ValuePattern.ValueProperty);
+        cr.Add(RangeValuePattern.ValueProperty);
+        Condition onScreen = new AndCondition(Automation.ControlViewCondition, new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
+        AutomationElementCollection found;
+        using (cr.Activate())
+        {
+            found = root.FindAll(TreeScope.Descendants, onScreen);
+        }
+
+        // element budget: very busy windows (big web pages) are cut short
+        int budget = all ? 8000 : 4000;
+        List<Item> items = new List<Item>();
+        bool capped = found.Count > budget;
+        int n = Math.Min(found.Count, budget);
+        for (int i = 0; i < n; i++)
+        {
+            Item it = null;
+            try { it = Describe(found[i], i, wr); }
+            catch (Exception) { it = null; } // an element that vanished mid-scan is skipped
+            if (it != null && !Repeats(items, it)) items.Add(it);
+        }
+
+        // interactive and named elements first, then shown in their on-screen order
+        List<Item> chosen = new List<Item>(items);
+        chosen.Sort(delegate(Item a, Item b) { return a.Rank != b.Rank ? a.Rank.CompareTo(b.Rank) : a.Index.CompareTo(b.Index); });
+        if (chosen.Count > max) chosen.RemoveRange(max, chosen.Count - max);
+        chosen.Sort(delegate(Item a, Item b) { return a.Index.CompareTo(b.Index); });
+
+        StringBuilder sb = new StringBuilder("\"elements\":[");
+        for (int k = 0; k < chosen.Count; k++)
+        {
+            Item it = chosen[k];
+            if (k > 0) sb.Append(',');
+            sb.Append("{\"id\":").Append(k + 1);
+            sb.Append(",\"type\":").Append(UltronHands.Js(it.Type));
+            sb.Append(",\"name\":").Append(UltronHands.Js(it.Name));
+            if (it.Value != null) sb.Append(",\"value\":").Append(UltronHands.Js(it.Value));
+            sb.Append(",\"rect\":[").Append(it.L).Append(',').Append(it.T).Append(',').Append(it.R).Append(',').Append(it.B).Append(']');
+            if (it.Disabled) sb.Append(",\"enabled\":false");
+            if (it.Focused) sb.Append(",\"focused\":true");
+            sb.Append('}');
+        }
+        sb.Append("],\"total\":").Append(items.Count);
+        sb.Append(",\"truncated\":").Append(capped || items.Count > chosen.Count ? "true" : "false");
+        return sb.ToString();
+    }
+
+    static Item Describe(AutomationElement e, int index, int[] wr)
+    {
+        AutomationElement.AutomationElementInformation c = e.Cached;
+        ControlType ct = c.ControlType;
+        int kind = Kind(ct);
+        if (kind == 0) return null;
+        System.Windows.Rect r = c.BoundingRectangle;
+        if (r.IsEmpty || r.Width < 2 || r.Height < 2) return null;
+        // keep only the part inside the window, so the center is clickable
+        int l = Math.Max(wr[0], (int)Math.Round(r.Left));
+        int t = Math.Max(wr[1], (int)Math.Round(r.Top));
+        int rr = Math.Min(wr[2], (int)Math.Round(r.Right));
+        int b = Math.Min(wr[3], (int)Math.Round(r.Bottom));
+        if (rr - l < 2 || b - t < 2) return null;
+        string name = Clean(c.Name, 100);
+        bool named = name.Length > 0;
+        int rank;
+        if (kind == 1) rank = named ? 0 : 2;
+        else if (kind == 2) rank = 0;
+        else if (kind == 3) { if (!named) return null; rank = 1; }
+        else { if (!named) return null; rank = 2; }
+        Item it = new Item();
+        it.Index = index;
+        it.Kind = kind;
+        it.Type = TypeName(ct);
+        it.Name = name;
+        it.L = l;
+        it.T = t;
+        it.R = rr;
+        it.B = b;
+        it.Disabled = !c.IsEnabled;
+        it.Focused = c.HasKeyboardFocus;
+        it.Rank = it.Focused ? -1 : rank;
+        if (!c.IsPassword) it.Value = ValueOf(e);
+        return it;
+    }
+
+    static string ValueOf(AutomationElement e)
+    {
+        object v = e.GetCachedPropertyValue(ValuePattern.ValueProperty);
+        string s = v as string;
+        if (s != null)
+        {
+            s = Clean(s, 100);
+            return s.Length > 0 ? s : null;
+        }
+        v = e.GetCachedPropertyValue(RangeValuePattern.ValueProperty);
+        if (v is double) return ((double)v).ToString("0.##", CultureInfo.InvariantCulture);
+        return null;
+    }
+
+    // 1 interactive, 2 holds a value, 3 text-like, 4 container, 0 noise (title bars, scroll bars, thumbs, separators)
+    static int Kind(ControlType ct)
+    {
+        if (ct == ControlType.Button || ct == ControlType.CheckBox || ct == ControlType.Hyperlink || ct == ControlType.ListItem
+            || ct == ControlType.MenuItem || ct == ControlType.RadioButton || ct == ControlType.SplitButton || ct == ControlType.TabItem
+            || ct == ControlType.TreeItem || ct == ControlType.DataItem || ct == ControlType.HeaderItem) return 1;
+        if (ct == ControlType.Edit || ct == ControlType.ComboBox || ct == ControlType.Document || ct == ControlType.Slider
+            || ct == ControlType.Spinner || ct == ControlType.ProgressBar) return 2;
+        if (ct == ControlType.Text || ct == ControlType.Image || ct == ControlType.StatusBar || ct == ControlType.Header
+            || ct == ControlType.Custom || ct == ControlType.Calendar || ct == ControlType.ToolTip) return 3;
+        if (ct == ControlType.Group || ct == ControlType.Pane || ct == ControlType.List || ct == ControlType.Tab
+            || ct == ControlType.Tree || ct == ControlType.Table || ct == ControlType.DataGrid || ct == ControlType.ToolBar
+            || ct == ControlType.Window || ct == ControlType.Menu) return 4;
+        return 0;
+    }
+
+    static string TypeName(ControlType ct)
+    {
+        string p = ct.ProgrammaticName;
+        int dot = p.LastIndexOf('.');
+        return (dot >= 0 ? p.Substring(dot + 1) : p).ToLowerInvariant();
+    }
+
+    // Web pages often wrap a label in a link or button with the same name: list it once.
+    static bool Repeats(List<Item> items, Item it)
+    {
+        if (it.Kind != 3) return false;
+        for (int k = items.Count - 1; k >= 0 && k >= items.Count - 3; k--)
+        {
+            Item p = items[k];
+            if (p.Name == it.Name && it.L >= p.L - 2 && it.T >= p.T - 2 && it.R <= p.R + 2 && it.B <= p.B + 2) return true;
+        }
+        return false;
+    }
+
+    // One line, no invisible characters, at most max characters.
+    static string Clean(string s, int max)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        StringBuilder b = new StringBuilder(Math.Min(s.Length, max + 8));
+        bool space = false;
+        foreach (char c in s)
+        {
+            if (char.IsWhiteSpace(c) || char.IsControl(c)) { space = b.Length > 0; continue; }
+            if (char.GetUnicodeCategory(c) == UnicodeCategory.Format) continue;
+            if (space) { b.Append(' '); space = false; }
+            b.Append(c);
+            if (b.Length > max) break;
+        }
+        if (b.Length > max) return b.ToString(0, max - 3) + "...";
+        return b.ToString();
+    }
+}
+// ULTRON_HANDS_CS_END
+'@
+
+# UI Automation lives in WPF's assemblies: load them first, then compile against their files.
+Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes, WindowsBase
+$refs = foreach ($name in 'System.Drawing', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase') {
+  ([System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq $name } | Select-Object -First 1).Location
+}
+Add-Type -ReferencedAssemblies $refs -TypeDefinition $source
+[UltronHands]::Init()
+
+function Get-Arg($a, [string]$name, $default) {
+  if ($null -eq $a) { return $default }
+  $v = $a.$name
+  if ($null -eq $v) { return $default }
+  return $v
+}
+
+# Windows OCR (WinRT) loads on first use: it takes a moment and the mouse doesn't need it.
+$script:ocrEngine = $null
+$script:ocrAwait = $null
+
+function Initialize-Ocr {
+  if ($null -ne $script:ocrEngine) { return }
+  $engine = $null
+  try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Foundation, ContentType = WindowsRuntime]
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  } catch {
+    $engine = $null
+  }
+  if ($null -eq $engine) { throw "Windows OCR isn't available on this PC." }
+  # PowerShell 5.1 can't await WinRT calls: turn them into .NET tasks and wait on those.
+  $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+  } | Select-Object -First 1
+  $script:ocrAwait = $asTask.MakeGenericMethod([Windows.Media.Ocr.OcrResult])
+  $script:ocrEngine = $engine
+}
+
+# Reads the text in a screen area (the window in front by default, or an image file).
+# Rectangles come back in physical screen pixels.
+function Invoke-Ocr($a) {
+  Initialize-Ocr
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $maxDim = [int][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
+  $scale = [double](Get-Arg $a 'scale' 0)
+  $file = Get-Arg $a 'file' $null
+  if ($file) {
+    $grab = [UltronHands]::GrabFile([string]$file, $scale, $maxDim)
+  } else {
+    $grab = [UltronHands]::GrabArea([int](Get-Arg $a 'left' 0), [int](Get-Arg $a 'top' 0), [int](Get-Arg $a 'width' 0), [int](Get-Arg $a 'height' 0), $scale, $maxDim)
+  }
+  $buffer = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($grab.Pixels)
+  $bitmap = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer($buffer, [Windows.Graphics.Imaging.BitmapPixelFormat]::Gray8, $grab.Width, $grab.Height)
+  try {
+    $task = $script:ocrAwait.Invoke($null, @($script:ocrEngine.RecognizeAsync($bitmap)))
+    if (-not $task.Wait(20000)) { throw 'Reading the screen took too long.' }
+    $out = New-Object UltronOcrText -ArgumentList $grab
+    foreach ($line in $task.Result.Lines) {
+      $out.Line()
+      foreach ($word in $line.Words) {
+        $r = $word.BoundingRect
+        $out.Word($word.Text, $r.X, $r.Y, $r.Width, $r.Height)
+      }
+    }
+    return $out.Json([int]$sw.ElapsedMilliseconds)
+  } finally {
+    $bitmap.Dispose()
+  }
+}
+
+[Console]::Out.WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  if (-not $line.Trim()) { continue }
+  $id = $null
+  try {
+    $req = ConvertFrom-Json $line
+    $id = $req.id
+    $a = $req.args
+    $result = @{}
+    $raw = $null
+    switch ([string]$req.cmd) {
+      'screen' {
+        $s = [UltronHands]::Screen()
+        $result = @{
+          primary = @{ left = $s[0]; top = $s[1]; width = $s[2]; height = $s[3] }
+          virtual = @{ left = $s[4]; top = $s[5]; width = $s[6]; height = $s[7] }
+        }
+      }
+      'capture' {
+        $thumb = [UltronHands]::Capture([string]$a.path, [int]$a.left, [int]$a.top, [int]$a.width, [int]$a.height, [int]$a.outW, [int]$a.outH, [string](Get-Arg $a 'format' 'png'), [int](Get-Arg $a 'quality' 75))
+        $result = @{ thumb = $thumb }
+      }
+      'cursor' { $c = [UltronHands]::Cursor(); $result = @{ x = $c[0]; y = $c[1] } }
+      'move' { [UltronHands]::Move([int]$a.x, [int]$a.y, [bool]$a.smooth) }
+      'down' { [UltronHands]::Down([string]$a.button) }
+      'up' { [UltronHands]::Up([string]$a.button) }
+      'click' {
+        $hold = $null
+        if ($a.hold) { $hold = [int[]]@($a.hold) }
+        [UltronHands]::Click([string]$a.button, [int]$a.count, $hold)
+      }
+      'wheel' { [UltronHands]::Wheel([int]$a.dx, [int]$a.dy) }
+      'keys' { [UltronHands]::Keys([int[]]@($a.vks)) }
+      'text' { [UltronHands]::Text([string]$a.text) }
+      'focus' { $raw = [UltronHands]::FocusJson() }
+      'windows' { $raw = [UltronHands]::WindowsJson([int](Get-Arg $a 'max' 40)) }
+      'focus_window' {
+        $ok = [UltronHands]::FocusWindow([long]$a.hwnd)
+        $raw = '{"ok":' + $(if ($ok) { 'true' } else { 'false' }) + ',"window":' + [UltronHands]::FocusJson() + '}'
+      }
+      'uia' { $raw = [UltronUia]::Observe([int](Get-Arg $a 'max' 60), [bool](Get-Arg $a 'all' $false), [int](Get-Arg $a 'timeoutMs' 12000)) }
+      'ocr' { $raw = Invoke-Ocr $a }
+      default { throw ('Unknown command: ' + $req.cmd) }
+    }
+    if ($null -ne $raw) {
+      $idText = if ($null -eq $id) { 'null' } else { [string][long]$id }
+      $out = '{"id":' + $idText + ',"ok":true,"result":' + $raw + '}'
+    } else {
+      $out = @{ id = $id; ok = $true; result = $result } | ConvertTo-Json -Compress -Depth 6
+    }
+  } catch {
+    # report the real reason, not PowerShell's 'Exception calling X with N arguments' wrapper
+    $e = $_.Exception
+    while ($null -ne $e.InnerException) { $e = $e.InnerException }
+    $out = @{ id = $id; ok = $false; error = $e.Message } | ConvertTo-Json -Compress -Depth 6
+  }
+  [Console]::Out.WriteLine($out)
+  [Console]::Out.Flush()
+}

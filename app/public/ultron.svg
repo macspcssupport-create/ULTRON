@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="core" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff4f2"/>
+      <stop offset=".28" stop-color="#ff7a6e"/>
+      <stop offset=".62" stop-color="#ff2436"/>
+      <stop offset="1" stop-color="#8a0014"/>
+    </radialGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f1f1f5"/>
+      <stop offset=".55" stop-color="#9a9aa6"/>
+      <stop offset="1" stop-color="#55555f"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 3.5 56.7 17.75v28.5L32 60.5 7.3 46.25v-28.5z" fill="#121218" stroke="url(#metal)" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 11 50.2 21.5v21L32 53 13.8 42.5v-21z" fill="none" stroke="#2c2c36" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M17 24.5 26.5 29 17 30.5z M47 24.5 37.5 29 47 30.5z" fill="#ff2a3c"/>
+  <circle cx="32" cy="38" r="9.5" fill="none" stroke="#ff2a3c" stroke-opacity=".45" stroke-width="1.4"/>
+  <circle cx="32" cy="38" r="6.6" fill="url(#core)"/>
+  <path d="M32 14v7 M24.5 49.5 28 45 M39.5 49.5 36 45" stroke="#ff2a3c" stroke-width="1.8" stroke-linecap="round" stroke-opacity=".8"/>
+</svg>

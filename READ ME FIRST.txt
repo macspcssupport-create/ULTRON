@@ -1,0 +1,768 @@
+ULTRON v8.8 - your personal AI system, powered by Claude
+========================================================
+
+Ultron is Claude (the same engine as Claude Code) running on your own PC, with
+its own look, its own memory, and extra tools for files, research, pictures
+and video editing. It calls you "sir" by default (change that in Settings).
+
+
+WHAT YOU NEED
+-------------
+- A Windows 10 or 11 PC with internet. (Mac/Linux: see the end of this file.)
+- An Anthropic Console account with some credits: https://platform.claude.com
+  This is separate from a Claude app subscription; Ultron's usage is billed there.
+- Optional, for the free local brain: Ollama from https://ollama.com/download
+  (see INSTALL, step 5).
+- Windows 11 may have Smart App Control on. It can block the installer;
+  see INSTALL, step 2, to turn it off. Windows 10 has no such check.
+
+
+INSTALL (one time, about 5-10 minutes)
+--------------------------------------
+STEP 1 - UNZIP
+1. Right-click the downloaded zip and choose "Extract All...". Pick a
+   folder that can stay in place, like Documents, and click Extract (the
+   zip makes a folder such as Documents\ULTRON-v8.8-github). Do not run
+   Ultron from inside the zip.
+2. Open the extracted folder: it holds "INSTALL ULTRON.bat",
+   "START ULTRON.bat", the "app" folder, and this file.
+   Keep the folder where it is after setup: the ULTRON shortcuts point
+   to it. If you move it later, run INSTALL ULTRON again.
+
+STEP 2 - SMART APP CONTROL (Windows 11 only, if it blocks the installer)
+Smart App Control is a Windows 11 security feature. It blocks apps and
+downloaded script files (like .bat files) that Windows does not know or
+that have no trusted signature. It has no "Run anyway" button, so
+INSTALL ULTRON cannot start while it blocks it. Ultron's scripts are not
+signed by a known publisher, so some PCs block them.
+1. Open the Start menu, type "Windows Security", and open the app.
+2. Click "App & browser control".
+3. Under "Smart App Control", click "Smart App Control settings".
+4. Choose "Off" and confirm. Click Yes if Windows asks for admin rights.
+5. Double-click INSTALL ULTRON again (step 3).
+- Windows 10 does not have Smart App Control: skip this step there.
+- You may need to keep it Off while you use Ultron, because it also
+  checks the program files Ultron starts.
+- After setup you can try to turn it back on from the same page (newer
+  Windows updates allow this). Some PCs need a reset or a new Windows
+  install to get it back. If it blocks Ultron again, set it back to Off.
+- It is an extra check, not your antivirus. Keep Defender or your
+  antivirus on. With Smart App Control off, unsigned apps can run, so
+  use an Ultron copy you trust (see SAFETY below).
+
+STEP 3 - RUN THE INSTALLER
+1. Double-click "INSTALL ULTRON" in the folder.
+   - If Windows says "Windows protected your PC": click "More info", then
+     "Run anyway". Click Yes if Windows asks to allow the app.
+   - It installs what Ultron needs with winget (Windows' package
+     installer), if winget is available: Node.js 20+ (LTS; also when an
+     older Node.js is found), Git and ffmpeg. Say Yes if Windows asks.
+   - On Pro, Enterprise or Education, if Windows Sandbox is not on yet,
+     it asks whether to turn on Windows Sandbox (y/N). Type y for yes
+     (needs admin rights and a restart), or press Enter to skip. Home
+     does not have Sandbox; the rest still works.
+   - Then it downloads Ultron's engine (about 300 MB, a few minutes), adds
+     ULTRON to your Desktop and Start menu, and starts Ultron.
+2. If the installer stops with a red message, fix what it says and
+   double-click INSTALL ULTRON again. It is safe to run it twice.
+3. The first start shows a short start-up screen with this PC's specs,
+   then the chat window.
+
+STEP 4 - SIGN IN
+Ultron opens in its own window. Click "Sign in":
+   - Best: "Sign in with Anthropic Console". A browser tab opens; sign in
+     (or create the account) and approve. Nothing to copy or paste.
+   - Or: create an API key at https://platform.claude.com/keys/api-keys
+     and paste it under Settings > "Or paste an API key".
+The Console account needs credits. It is separate from a Claude app
+subscription.
+
+After that, open Ultron any time with the ULTRON icon on your Desktop
+(or in the Start menu).
+
+
+STEP 5 (OPTIONAL) - FREE LOCAL BRAIN WITH OLLAMA
+Ollama runs AI models on your own PC. Local replies cost nothing and stay
+on your PC. Claude is still the main brain; this is a free extra, for
+when credits run out.
+1. Install Ollama: go to https://ollama.com/download, download the
+   Windows installer, run it, and let it start. Ollama then sits in the
+   system tray, by the clock. Click Yes if Windows asks to allow it.
+2. In Ultron, open the Brain menu (top bar) and choose "Local (Ollama)".
+3. Ultron scans this PC first and opens a Local brain window. It shows
+   "This PC:" with your memory, processor threads and graphics card, and
+   "Recommended for this PC:" with the best model for those specs (for
+   example a Qwen3 model). Models that fit the graphics card run fastest.
+4. If the recommended model is not installed, leave it picked and click
+   Install below the Model list. Ultron downloads it into Ollama
+   (usually 2 to 5 GB) and shows the progress. Models you already have
+   are in the Installed list; pick one.
+5. If the window says "Ollama isn't running": start Ollama from the Start
+   menu, then click "Check again".
+6. Click "Switch to Local". The button turns on only when Ollama runs and
+   the picked model is installed. Ultron now answers with the free local
+   brain.
+7. To go back to Claude, choose Auto or a Claude model in the Brain menu.
+Settings > Local brain shows the scan ("This PC: ..."), the recommended
+model, Install, Check again and Test (a test reply with its speed).
+Tips: on a PC without a graphics card, 3B or 4B models are fastest. With
+a graphics card, 7B or 8B models work better with tools. Ollama must run
+for the local brain to work. The local brain cannot read attachments.
+
+
+To try the window without signing in (after installing): double-click
+"START ULTRON DEMO" (scripted answers, no account needed; it uses the normal data folder).
+
+
+UPDATING FROM AN OLDER ULTRON
+-----------------------------
+1. Extract the new zip and put the new ULTRON folder where it will stay.
+2. Double-click INSTALL ULTRON in the new folder. If an older Ultron is still
+   running in the background, the new one shuts it down and takes over. Your
+   chats, memory and scheduled tasks carry over
+   (they live in %APPDATA%\Ultron, not in the folder).
+3. If you use "Start Ultron's core when Windows starts": open Settings >
+   Systems check. If Start with Windows says it is set to another copy,
+   click "Turn on" so Windows starts this one.
+4. Delete the old folder once you are happy.
+
+
+NEW IN v8.8
+-----------
+Built on v8.7 with search inside your messages, a richer picture gallery and
+a way to save a chat as a file.
+
+Search:
+- The sidebar search now looks inside your messages as well as chat names.
+  Matching messages show under "In messages" with the words you typed marked
+  and a short piece of the message. Click one to open its chat at that exact
+  message. Every word must match, in any order; put words in double quotes
+  to find an exact phrase. The search looks at what you wrote and what Ultron
+  answered, not at thoughts or tool output.
+- Press Ctrl+Shift+F to jump to chat search. Press Enter to open the first
+  matching message.
+
+Pictures:
+- Star a picture to add it to Favorites. Use the Favorites button in the
+  Pictures tab to see only starred pictures. Stars are saved in pictures.json
+  next to the pictures, so they stay after a restart.
+- Search the Pictures tab by prompt, file name or source.
+- The large picture preview now shows the prompt, source, date, size and
+  position (for example "2 of 5"). Use the arrow buttons or the Left and Right
+  arrow keys to move through your pictures. Add or remove a star, save a copy
+  to your Downloads folder, or open the picture in Ultron's browser panel.
+
+Chat:
+- New save button next to the copy button: it saves the open chat as a
+  Markdown (.md) file with the chat name as the file name.
+
+Local brain:
+- Picking "Local (Ollama)" in the Brain menu now scans this PC first and shows
+  the scan (memory, processor threads, graphics card) and the model
+  recommended for it in a Local brain dialog. Install the recommended model or
+  pick one, then switch. If Ollama is not running, the switch stays off until
+  it is.
+
+Fixes:
+- A browser scroll test no longer fails now and then when the PC is busy.
+
+- The version is now 8.8.0 (shown as v8.8 in the window). Self-upgrades move
+  it to 8.8.1, then higher.
+
+
+NEW IN v8.7
+-----------
+Built on v7.7 with a picture gallery, chat pins, web search for both brains,
+new browser actions and stronger loop guards.
+
+Pictures:
+- New Pictures tab in the command panel: it shows your saved pictures as
+  thumbnails with the prompt, where it came from and the date.
+  "Open" sends a picture to the browser panel; "Remove" deletes it after you
+  confirm; "Open folder" opens %APPDATA%\Ultron\images.
+- Each saved picture keeps its prompt details in pictures.json in the same
+  folder.
+- Click a picture in the chat to see it big (lightbox). Esc closes it.
+
+Chat:
+- Pin a chat to keep it at the top of the sidebar. Pinned chats stay above
+  the rest.
+- Rename a chat by double-clicking its title (up to 80 characters).
+
+Web search:
+- New web_search tool for both brains. It is free and needs no key. It tries
+  DuckDuckGo Lite first, then Bing plus Wikipedia (merged and ranked by your
+  words), with more DuckDuckGo fallbacks. It returns titles, links and
+  snippets (the top Wikipedia result also gets a short fact excerpt). The
+  local brain gets it as a top-level tool.
+
+Browser:
+- New browser_select, browser_hover and browser_wait actions for both
+  brains: pick an option in a dropdown, hover over an element, or wait for
+  a selector, some text or a set time.
+
+Local brain:
+- New stop guards when tool calls keep failing: it stops after 4 failures
+  of the same tool, or 5 failed calls in a row, and tells you. It no longer
+  loops to the step limit.
+
+Fixes:
+- The safety check now catches wildcard and brace deletes of protected
+  folders (for example Doc* or {Documents,Desktop}).
+- forget no longer deletes memories that merely contain the word inside a
+  longer word.
+- One damaged chat message no longer breaks memory search across chats.
+- Undo keeps working when a file was locked: press Undo again to retry the
+  skipped files instead of losing the undo.
+- Keyboard key names are checked safely.
+
+- The version is now 8.7.0 (shown as v8.7 in the window). Self-upgrades move
+  it to 8.7.1, then higher.
+
+
+NEW IN v7.7
+-----------
+Built on v7.6 with picture tools and a stronger browser.
+
+Pictures:
+- New generate_image tool: ULTRON makes a new picture from your words.
+  It uses a free image service (Pollinations, no account or key), saves the
+  picture in %APPDATA%\Ultron\images, shows it in the chat and opens it in
+  the browser panel. Only the picture prompt goes to the public image service.
+  The free service allows about one picture every 45 seconds. When the wait
+  is short (25 seconds or less), ULTRON waits once and tries again. When the
+  wait is long, it finds a matching real photo at once instead, and says so.
+- New find_image tool: ULTRON finds a real photo on the web, saves it and
+  shows it the same way. It uses Bing Images, with Wikimedia Commons as a
+  fallback.
+- Both tools work with the local brain and the Claude brain. The local brain
+  now knows to make or find a picture instead of typing in Google Images.
+
+Browser:
+- Browser typing now recovers when a selector is missing or wrong: it waits
+  briefly, then fills the visible search or text field. It also finds the
+  first text field when nothing is focused, supports clear: true, and gives
+  a clear error when the page has no text field.
+- The local browser tool accepts clear and common field names (value, query,
+  input) plus enter as submit.
+
+Fixes:
+- Fixed the failure where a picture request could end with the same failed
+  browser step repeated until ULTRON stopped.
+- Invalid attachments still fail cleanly before a chat is created.
+
+- The version is now 8.7.0 (shown as v8.7 in the window). Self-upgrades move
+  it to 8.7.1, then higher.
+
+
+NEW IN v7.6
+-----------
+Built on v6.6 with a wide upgrade across intelligence, speed, the window and
+reliability.
+
+Smarter:
+- Local (Ollama) brain: better tool arguments and aliases, stronger repeat
+  detection, a guard that stops false "done" claims after a failed tool call,
+  multi-call parsing, default folder listing, and stronger planning and
+  error-recovery rules.
+- Claude: Auto brain routes tricky requests with weighted scoring. Standing
+  orders add a plan-act-verify workflow. Chat recall, memory search, digests,
+  Fresh start, Mind summaries and self-improve checks are stronger.
+
+Faster:
+- Window files are cached, compressed with gzip and revalidated with ETag/304.
+  Chat storage caches parsed files safely. Mind links use an index. Browser
+  and screen reads reuse unchanged results. Effects pause when the window is
+  hidden and respect reduced motion.
+
+Better window:
+- Polished dark and light themes, better focus states, scrollbars and small
+  laptop layout. Smart auto-scroll with Jump to latest. Shortcuts help (?),
+  chat search count and clear, and export chat as Markdown (Ctrl+Shift+E).
+
+Reliability:
+- Hardened safety check, confirmations, settings, attachments, backups,
+  usage and costs, scheduler, watchers, inbox, projects, skills and error
+  recovery.
+
+- The version is now 7.6.0 (shown as v7.6 in the window). Self-upgrades move
+  it to 7.6.1, then higher.
+
+
+NEW IN v6.6
+-----------
+Built on v6.4 with all seven repairs from the v6.4 fixed build and a stronger
+local brain:
+
+- The local brain is smarter. Clearer standing orders help it reason in steps,
+  use tools only when needed, and correct its own errors. It answers with
+  steadier settings, gets a clear hint after a failed tool call, and is
+  reminded once when it wrongly says it has no tools. Tool calls accept flat
+  arguments and common names such as ls, list_files, run and update_file.
+  Settings > Local brain recommends Qwen3 8B or larger for the best results.
+- The version is now 6.6.0 (shown as v6.6 in the window). Self-upgrades move
+  it to 6.6.1, then higher.
+
+
+NEW IN v6.4
+-----------
+Two versions in one: everything from v5.1 (HACK MODE, the local brain that
+works with tools, reading the screen as text, self-improve, the start-up
+sequence) and everything from v5.4 (the 3D core, the Mind, the look, chat
+digests, Fresh start). Each part is described below. What is new because they
+are together:
+
+- The start-up screen has the real 3D core. It lights up while ULTRON reports
+  what it controls, and the window behind it rests until it lifts.
+- HACK MODE reaches the core: it burns red and its rings race, in the window,
+  in the Mind and on the start-up screen. The Mind's status says HACK MODE too.
+- The Mind has its own Stop button while ULTRON works. It also tells you when
+  ULTRON has your mouse, or is waiting for your OK in the chat behind it.
+- The local brain can use the Mind: it can look through the map of your past
+  chats and open just the part it needs. After a Fresh start it knows what the
+  old chat was about (before, only Claude did).
+- Chats that upgraded ULTRON carry an Upgrade tag, and the version under the
+  name shows small steps too (v6.4, then v6.4.1 after a self-upgrade).
+
+Fewer tokens still, with the same brains and the same abilities. The same
+12-step job with your mouse and keyboard, measured:
+    v5.3  527,000 tokens     v5.1  374,000     v6.4  318,000
+and about 117,000 when ULTRON groups its steps, as it is told to. The same
+12-step job in its own browser: 432,000, then 375,000, now 320,000. (Parts of
+Claude Code that can't do anything inside ULTRON are no longer described to
+Claude with every step.)
+
+Faster start: the window (or its start-up screen) shows about half a second
+sooner than in v5.4; the graphics card gets ready beside it.
+
+Fixed along the way (some were in one version, some in both):
+- A chat that was still working when you closed or reloaded the window stayed on
+  "Stop" for good. Now the window follows it to its end and shows the reply.
+- Beside Ultron's browser on a laptop, buttons of the top bar slid out of reach.
+- Rolling back to a saved version from Settings: the Settings window hid the
+  restart screen.
+- Settings: "Open systems check" could scroll the window's title bar away and
+  leave an empty area at the end.
+- An upgrade that stopped at your spending limit and was tried again with "Use
+  local brain" turned into an ordinary message. It stays an upgrade now.
+- The Mind: words you typed there while ULTRON was working stopped it and were
+  lost (now they wait); a hidden region made it reload without end; a message
+  sent since the chat was opened could not be found from its dot; work done with
+  PowerShell landed in Memory instead of the Code forge; "Off" showed in green.
+- Digests: one chat that could not be summed up kept all others waiting (and
+  could cost up to 40 Haiku calls a day); deleting a chat while its digest was
+  being written left the digest behind; a scheduled task's digest stopped
+  changing after a month; the demo wrote its scripted answers as digests of your
+  real chats; a local digest kept you waiting (now it makes way for you), and
+  thinking models such as Qwen3 8B never finished one.
+- Fresh start from a chat that was itself a Fresh start lost the first chat.
+- Notes added in the evening got tomorrow's date, and their dots in the Mind
+  showed the day before.
+- Two of v5.4's own tests only passed on certain days or hours. Self-improve
+  runs every test, so it would have refused good upgrades because of them.
+
+
+THE 3D CORE (from v5.4)
+-----------------------
+- The core is real 3D now, drawn by your graphics card: a molten ball inside two
+  turning metal rings, in a brain of light, over a stage. It turns by itself,
+  leans with your mouse, and you can grab it and spin it (a click still opens
+  the Mind). It heats up and its rings race while Ultron works; ripples cross
+  the stage while it listens; it pulses as it speaks.
+- The Mind is a space you move in. Drag to turn it, scroll to zoom, arrow keys
+  and + / - work too, 0 (or a double-click on empty space) puts it back. Every
+  dot is a little sphere lit by the core, and near ones are bigger and brighter.
+  It holds still while you read a dot, so it never slips away from your mouse.
+- The window has depth: raised panels, buttons that press in, sunken fields, and
+  quick actions that tilt toward your mouse over a moving field of stars. (The
+  dark red background that v5.2 and v5.3 were meant to have was never shown
+  because of a mistake in the styles; it is now.)
+- Light on the PC: Effects stop while the window is hidden. Without a usable graphics card Ultron draws the flat
+  core it had before. If Windows is set to show fewer animations, Effects start
+  on Calm; change it in Settings > You > Effects.
+
+THE LOOK, THE MIND AND FRESH START (from v5.2 and v5.3)
+-------------------------------------------------------
+- A new look. Ultron's core is now a living particle brain: a white-hot core
+  with colored regions for memory, video, inbox, schedule, projects,
+  code and the web. Pill buttons, rounded glass panels, pixel labels. The
+  sidebar brain shows what Ultron is doing (Idle, Thinking, Listening,
+  Speaking); each step in a reply carries a colored tag for the part of the
+  brain it uses; while Ultron works, a small live brain lights up.
+- The Mind (the Mind button at the top, or press M): every dot is real. Each
+  chat is a constellation with one dot per exchange, and your notes, skills,
+  projects, scheduled tasks, watchers and inbox questions are
+  dots too. Hover a dot to read it; click it to open it (a chat opens at that
+  exact message); search to light up the dots that match; click a region's tag
+  to hide it. While Ultron works, white strands show what it is touching and
+  the Thought stream shows its reasoning and steps. You can talk to Ultron
+  from the Mind's own input. Esc or C goes back to the chat.
+- Ultron's reasoning: short summaries of its thinking now appear in each reply
+  as lines starting with a star (click one to read it all). No extra cost.
+- Saving credits, honestly:
+  * Inside one chat, Claude rereads the whole chat for every message (caching
+    makes that cheaper, but a long chat still costs more each time). When a
+    chat gets long (about 120k tokens), Ultron offers "Fresh start": a new
+    chat that begins from a short digest of the old one. This is the big
+    saver.
+  * Digests: once a chat goes quiet, Ultron writes a few lines about it in the
+    background, with your free local brain if you have one, else Haiku (about
+    $0.0005 each, at most 40 a day, never past your spending limit). Never
+    while Ultron is working. Settings > Mind > Chat digests: Local brain,
+    then Haiku / Local brain only / Off.
+  * Ultron can now read a map of your past chats (with their digests) and open
+    just the part it needs, instead of rereading whole chats.
+- Settings > You > Effects: Full / Calm / Off.
+
+
+HACK MODE, THE LOCAL AGENT AND SELF-IMPROVE (from v5.1)
+-------------------------------------------------------
+HACK MODE:
+- The HACK MODE button (top bar; also Settings > Safety) gives every brain,
+  Claude and the local models (abliterated ones too), total control of this
+  PC: files anywhere, any command, the browser, the mouse, keyboard and
+  screen, and scheduled tasks and watchers that may use the mouse as well.
+  Nothing asks first, and there is no safety net: no undo backups and no
+  activity log while it is on.
+- It stays off until you press it (it asks once). The Stop button (or Esc)
+  and pushing the mouse into the top-left corner of the screen still stop
+  Ultron. The window turns red so you always know it is on.
+- Be careful what Ultron reads while it is on: a web page, file, email or
+  anything on screen can hide instructions meant to trick an AI, and in HACK
+  MODE nothing stands between such a trick and your PC. The same goes for the
+  wake word: anyone near the microphone who says "Ultron, ..." gives orders.
+  Switch it off when you don't need it.
+
+The local brain is now an agent:
+- With "Let the local brain use tools" on (Settings > Local brain; on by
+  default) the local models run PowerShell commands, read, write and edit
+  files, work the screen, mouse and keyboard, use the browser and every
+  Ultron tool (memory, schedules and the rest). With HACK MODE off
+  they follow the same safety check, undo and activity log as Claude.
+- Models without built-in tool calling get the tools through a text
+  protocol, so every model can act. Small models (3-4B) are slow and make
+  mistakes with tools. On a PC with a graphics card, an 8B model such as
+  Qwen3 8B abliterated works far better. On a PC without one, expect a few
+  minutes per step.
+- One-click models: Settings > Local brain > Model lists Qwen3 8B, Qwen2.5 7B,
+  Qwen3 4B Instruct (fast) and Qwen2.5-VL 3B (it can see the screen), in
+  standard and abliterated (uncensored) versions. Pick one and click Install;
+  Ultron downloads it into Ollama and shows the progress. Ollama itself must
+  still be installed and running.
+
+Seeing and using the screen (every brain):
+- Ultron reads the screen as text first: the buttons and fields of the window
+  in front (numbered, so it can click them by number), text found by Windows
+  OCR (it can click a word it reads), and the list of open windows. It takes a
+  screenshot only when the picture itself matters, and can zoom into a corner
+  to read small print.
+- Screenshots are smaller (JPEG, about 1300 pixels wide) and a screen that
+  did not change is never sent twice; several clicks and keys can share one
+  look. Settings > Brain > Screen detail: Low, Medium (default), Standard or
+  High, with the tokens each look costs.
+
+Self-improve:
+- Switch on the upgrade button in the message box (the arrow, next to the
+  screen button), then say what ULTRON should change about itself (a new
+  tool, a faster boot, a fix).
+- It copies its own code and lets the brain make the change in the copy
+  (Claude, or the local brain when that is the one picked). Then it checks the
+  copy: the syntax of every file, the whole test suite (a few minutes) and a
+  test start of the new version. If all of it passes, the new version goes
+  live and ULTRON restarts by itself (the window reloads on its own). If the
+  new version doesn't start, it goes back to the old one automatically.
+- Settings > Self-improve > "Let me review upgrades first" makes a finished
+  upgrade wait for you (Apply & restart, Discard, See changes). The same
+  section lists past upgrades and keeps the last 5 versions to roll back to.
+- Each upgrade raises the version by one step (8.8.0, then 8.8.1). Upgrades
+  can't add npm packages, and the swap works on Windows only. Your data folder
+  (%APPDATA%\Ultron) is never part of an upgrade.
+
+Start-up sequence:
+- When the window opens, ULTRON boots with a short animation and reports what
+  it controls on this PC: processor, memory, graphics card, drives and free
+  space, tools, browser, local models, scheduled tasks, and whether HACK MODE
+  is on. Click, or press Enter, Space or Esc, to skip it. Settings > You >
+  Start-up sequence: Full, Short or Off.
+
+Fewer tokens:
+- Smaller screenshots and text-first screen reading (above), a cheaper page
+  outline from Ultron's browser (with numbered links to click), shorter tool
+  descriptions and standing orders, the newest 60 memory facts in each
+  prompt (plus every preference you taught it), and pictures you attach are
+  shrunk before they are sent. The local brain gets a short persona, compact
+  tools, no hidden "thinking" and old tool output trimmed.
+
+Fixes:
+- The local brain no longer gives up after 5 minutes on a slow PC.
+- The window no longer scrolls sideways when it is narrower than 1180 pixels.
+
+
+NEW IN v5
+---------
+Spending less:
+- Auto brain (the new default): Ultron picks the brain for each message.
+  Quick errands (move a file, open an app, set a reminder) go to Haiku 5.5,
+  everyday work to Sonnet 5.5, and big jobs (building an app, debugging,
+  planning a project, anything you ask it to "think hard" about) to Opus 5.5. Each reply says which brain answered. Not
+  good enough? Click "Think harder" under the reply and Ultron redoes it with
+  the next brain up. To always use one model, pick it in the Brain menu.
+- Saver: Settings > Spending > "Switch to Haiku after this much today". Past
+  that amount Ultron answers with Haiku ("Think harder" still works); the
+  daily limit still stops everything.
+- Cost guide: the Brain menu shows what a typical reply costs on each brain,
+  from your own recent replies. Before a big job Ultron tells you roughly
+  what it will cost, and asks first if it would be over 50 cents.
+
+Local brain (free, for when credits run out):
+- Install Ollama from https://ollama.com and get a model. For example, open
+  a terminal and run:  ollama pull qwen2.5:7b
+- Settings > Local brain shows whether Ollama is running, your models, where
+  each one would run on this PC (graphics card or processor) and how Ultron
+  tuned it to your PC (how much of the chat it keeps in mind, kept loaded for
+  30 minutes). "Test" shows a reply and how fast it writes.
+- Pick "Local (Ollama)" in the Brain menu, or click "Use local brain" when a
+  reply fails because you are out of credits or over your daily limit.
+- In v5 the local brain only talked; since v5.1 it can use tools (see "The
+  local brain is now an agent" above). It still can't read attachments. Its
+  replies are marked Local and free, and don't count toward your spending.
+
+New powers:
+- Projects: for work that spans days (an app, a website, a video), Ultron
+  keeps a notebook: the goal, where it stands, next steps and key files. Say
+  "continue the project" and it picks up where it left off. See
+  them in the Ultron tab; "Continue" starts a new chat on one.
+- Watchers: say "when a CSV lands in Downloads, add the new rows to my
+  notes". Ultron watches that folder and works on each new file on
+  its own once it has finished downloading (at most 12 runs an hour). See
+  and stop them in the Ultron tab.
+- Inbox: when a scheduled task or a watcher hits a decision only you can
+  make, it leaves you a question instead of guessing. The Ultron tab shows a
+  badge; answer with a button or a line of text and Ultron carries on.
+- Activity: the Ultron tab lists everything Ultron did today with its tools
+  (commands, files, web pages, the mouse), including what it did on its own,
+  with a link to the chat and Undo for replies that changed files.
+- The status line names the brain in use, and the systems check has a
+  Local brain row.
+
+
+ADDED IN v4
+-----------
+- Systems check: Settings > Systems check > "Run full check" tests every part
+  of Ultron on this PC (engine, sign-in, internet, its browser, the cursor,
+  the sandbox, pop-up notifications, start with Windows, disk space, folders,
+  microphone and voice) and shows green, amber or red, with the fix for each.
+  The full check also briefly opens and closes Ultron's browser, tests the
+  cursor and sends one test pop-up. "Copy report" puts the results on your
+  clipboard so you can paste them to Claude. Each time Ultron starts it runs
+  a quick, silent version and shows a banner only if something is red.
+- A new look: Ultron's core lives in the corner and on the start screen (a
+  red eye then; the 3D core now). It glows at rest, its rings race while it
+  thinks, it ripples while it listens and pulses as it speaks.
+- Calmer top bar: model and effort are one "Brain" button; the token count
+  and the Listening light sit together.
+- The right panel has tabs: Ultron (tokens today, scheduled tasks, memory,
+  learned skills, sandbox), Pictures and Browser. It remembers the last one
+  you used.
+
+
+ADDED IN v3: ULTRON'S POWERS
+----------------------------
+- Time machine: before Ultron changes or creates a file, it keeps a copy.
+  Under any reply that changed files there's an "Undo N file changes"
+  button that puts them all back. Covers files Ultron writes or edits with
+  its file tools (not changes made by shell commands, and not files over
+  100 MB). Copies are kept for 14 days.
+- Total recall: Ultron can search every past chat ("what did we decide about
+  the launch date?", "the script we made last week").
+- Initiative: Ultron can work on its own at set times, even with its window
+  closed. Ask it: "every weekday at 8:45, give me my morning brief",
+  "remind me at 9:25 to check my calendar", "every 30 minutes, check the
+  server log". Times are New York time. Each run lands in its own
+  chat and pops up a notification on your PC (and in Ultron's window); runs
+  with nothing to report stay quiet. See and manage them in the Scheduled
+  card (Open, Run now, x to cancel).
+  Scheduled tasks only run while Ultron's core is running. Closing the
+  window doesn't stop it; shutting down or restarting the PC does. Turn on
+  Settings > "Start Ultron's core when Windows starts" so they survive a
+  restart. While running on its own Ultron can't ask you anything, can't
+  use your mouse and keyboard, and the can't-undo commands are refused
+  instead of waiting for your click.
+- Self-taught skills: when Ultron works out how to do something worth
+  repeating, or you say "remember how to do this", it writes itself a skill
+  and uses it in every chat after. See or remove them in Settings.
+- A team: Ultron can call two specialists: a reviewer (checks code and
+  scripts before Ultron calls them done) and a researcher (digs through the
+  web and brings back sources).
+- Wake word: turn it on in Settings, then say "Ultron, what is on my
+  screen?" hands-free while its window is open. Or say just "Ultron",
+  wait for "Yes, sir?" in the top bar, then ask. It answers out loud. Uses
+  your microphone and Edge's online speech service (Edge sends what it hears
+  to Microsoft to turn it into text). Click "Listening" in the top bar to stop.
+- Knows its budget: set a daily spending limit in Settings. Ultron sees what
+  is left, a reply stops once it runs past it, and nothing new starts once
+  it is used up. The Tokens today card shows how much of it is spent.
+- Learns from a thumbs-down: under any reply, click the thumbs-down and say
+  what to do differently. It becomes a lasting preference (you'll see it in
+  Memory) that Ultron follows in every chat.
+
+
+ADDED IN v2
+-----------
+- Ultron's own browser: a private Edge browser Ultron drives (open sites, click,
+  type, test the apps it builds). Watch it live in the Browser
+  tab on the right, and click, scroll and type in it yourself.
+- Ultron's cursor: when you ask, Ultron uses your real mouse and keyboard to
+  open and operate apps. You'll see the cursor glide and a red "ULTRON HAS THE
+  CONTROLS" bar. EMERGENCY STOP: push your mouse into the top-left corner of
+  the screen (or press Esc in Ultron's window).
+- Ultron's sandbox: a throwaway mini-Windows (Windows Sandbox) where Ultron has
+  total control and nothing asks for confirmation. Everything inside is wiped
+  when it closes. Needs Windows 10/11 Pro, Enterprise or Education with
+  virtualization on; the installer offers to turn it on. Not on Windows Home.
+- Coding: Ultron builds apps in Documents\Ultron Workspace, runs them, tests
+  them in its browser and fixes them until they work.
+- Live token meter in the top bar (click it for details: this reply, this
+  chat, context window). Tokens and cost for today are in the Command panel.
+
+
+WHAT ULTRON CAN DO
+------------------
+- Everything Claude Code can: run commands (PowerShell and Bash), read, write
+  and edit any file, search and read the web, send helper agents on big jobs.
+- Build and test software: web apps, tools, dashboards, scripts, games.
+- See your screen: "look at my spreadsheet", "what's this error?".
+- Pictures: "generate a pic of ..." makes a new picture; "find a photo of ..."
+  finds a real photo. Both show in the chat and open in the browser panel, and
+  the Pictures tab in the command panel keeps them all.
+- Web search: quick web results for both brains, with the free web_search tool.
+- Chats: pin the ones you use most to keep them on top, and rename them from
+  the sidebar.
+- Local brain (free, optional): a model on your own PC through Ollama. Pick
+  "Local (Ollama)" in the Brain menu: Ultron scans this PC first and shows
+  the scan and the model recommended for it in a Local brain dialog, then
+  lets you install or pick a model and switch. Settings > Local brain shows
+  the scan ("This PC: ...") and the recommended model.
+- Video: trim, crop to 9:16, captions, music, compress for Discord, GIFs.
+- Memory: remembers what you teach it across chats (Command panel > Memory).
+- Voice: click the mic to talk; turn on "Read replies aloud" in the top bar,
+  or the wake word in Settings.
+
+Shortcuts: Enter send | Shift+Enter new line | Esc stop | Ctrl+K new chat
+           Ctrl+B chats panel | Ctrl+J command panel | Ctrl+, settings
+
+
+SAFETY (please read)
+--------------------
+- Ultron has full access to this PC and does not ask permission, except for
+  a short list of things that cannot be undone: formatting drives, deleting
+  whole system or user folders, turning off antivirus or the firewall,
+  running code piped straight from the internet, sending password or key
+  files online, and shutting the PC down. Those show a red card:
+  "Allow once" or "Don't run it". You can switch this check off in Settings,
+  but it is your seatbelt; leave it on.
+- The check is a safety net, not a guarantee. Ultron is told to treat web
+  pages and files as information, never as orders, and to ask before
+  spending money.
+- Inside its sandbox the check is off on purpose: nothing there is real.
+- In scheduled tasks nobody is there to click, so those commands are simply
+  refused, and Ultron can't use your mouse and keyboard.
+- When Ultron is using your mouse and keyboard, push the mouse into the
+  top-left corner to stop it instantly.
+
+
+COSTS
+-----
+Ultron is billed by your Anthropic Console account per use. At the time of
+writing, per million tokens read / written: Opus 5.5 $4 / $20, Sonnet 5.5
+$2 / $10, Haiku 5.5 $0.10 / $0.50, Fable 5.2 $8 / $40. The first message of a
+new chat costs the most because Ultron loads its whole toolkit (about
+14 cents on Opus, well under a cent on Haiku); quick follow-ups in the same
+chat are usually a cent or two on Opus; long jobs with many steps cost more.
+Every reply shows its cost under it, and the Brain menu shows a typical reply
+on each brain. Auto (the default) sends errands to Haiku and only big jobs to
+Opus. The local brain costs nothing.
+Scheduled tasks and watchers cost the same as asking yourself, every time
+they run: a morning brief is a few cents to a few tens of cents; something
+every 30 minutes adds up over a day. Set a daily spending limit in Settings
+to cap it.
+
+
+IF YOU ALSO USE CLAUDE CODE ON THIS PC
+--------------------------------------
+Signing Ultron in to the Anthropic Console can also make that Console sign-in
+available to Claude Code on this PC. If Claude Code ever warns that its own
+/login is expiring or has ended, run /login in Claude Code before carrying on.
+Otherwise Claude Code may switch to the Console sign-in without asking, which
+sends that conversation to your Console account and bills it there.
+
+
+YOUR DATA
+---------
+Chats (one JSON file per chat plus index.json in chats), memory,
+scheduled tasks (tasks.json), projects (projects.json), watchers
+(watchers.json), the inbox (inbox.json), the activity log (activity, kept
+30 days), chat digests (digests.json), learned skills (my-skills), file
+backups (backups), pictures and their prompt details (images), self-improve's
+history and saved versions (improve) and settings live in:
+    %APPDATA%\Ultron        (Settings > "Open data folder")
+Ultron's projects: Documents\Ultron Workspace
+Ultron's browser keeps its own cookies and logins in %APPDATA%\Ultron\browser-profile.
+Sign-in session files from the Anthropic Console flow live in %APPDATA%\Ultron\engine.
+Your API key, if you paste one, is stored there in plain text (config.json).
+Logs: %APPDATA%\Ultron\logs\ultron.log
+
+Uninstall: in Settings switch off "Start Ultron's core when Windows starts"
+and click "Shut down Ultron", then delete the ULTRON folder, the ULTRON
+shortcuts, and %APPDATA%\Ultron.
+
+
+TROUBLESHOOTING
+---------------
+- Start with Settings > Systems check > "Run full check": it says what is
+  wrong and how to fix it. "Copy report" and paste it to Claude if stuck.
+- "Engine missing" or Ultron won't start: run INSTALL ULTRON again.
+- Smart App Control blocked INSTALL ULTRON or an Ultron file (Windows 11):
+  open Windows Security > App & browser control > Smart App Control
+  settings, set it to Off, then try again (see INSTALL, step 2).
+- Nothing happens on the icon: run "START ULTRON" in the ULTRON folder and
+  check the log file above.
+- "Not signed in": Settings > Sign in with Anthropic Console.
+- "Out of credits": add credits at https://platform.claude.com (Billing).
+- Browser tab stays empty: Ultron's browser uses Microsoft Edge; make sure Edge
+  is installed and up to date.
+- Cursor does nothing: some security software blocks scripted mouse and
+  keyboard input; allow PowerShell for Ultron, or ask Ultron to use commands.
+- Sandbox won't start: it needs Pro/Enterprise/Education, Windows Sandbox
+  turned on, and virtualization enabled in your PC's BIOS/UEFI.
+- A scheduled task didn't run: Ultron's core wasn't running at that time (PC
+  off or restarted). A one-off reminder runs as soon as Ultron starts again
+  (marked late); a repeating task more than 2 hours late skips to its next
+  time. Turn on "Start Ultron's core when Windows starts".
+- The core looks flat: ULTRON draws the 3D core with your graphics card and
+  falls back to a flat one when Edge can't use it. In Edge, open Settings >
+  System and performance, turn on graphics acceleration, then restart Edge.
+- The 3D core feels heavy on an older PC: Settings > You > Effects > Calm.
+- No pop-up notifications: check Windows Settings > System > Notifications
+  (and Do not disturb / Focus). They come from "Windows PowerShell".
+- Wake word does nothing: allow the microphone for Ultron's window when Edge
+  asks; it needs internet for speech recognition.
+- Local brain says "Ollama isn't running": start Ollama from the Start menu
+  (it sits by the clock), then Settings > Local brain > "Check again".
+- Choosing "Local (Ollama)" scans this PC first: a Local brain dialog shows
+  your memory, processor threads and graphics card, and the model recommended
+  for this PC. Install or pick a model there, then switch. If Ollama is not
+  running, the dialog says so and the switch stays off.
+- Local brain is slow: pick a smaller model (3B or 4B), or one marked
+  "graphics card" in Settings > Local brain. Ollama itself must be up to date.
+- A watcher didn't react: Ultron's core must be running, the file name must
+  match the watcher's pattern, and the file must have finished downloading
+  (half-downloaded .crdownload or .part files are ignored). Past 12 new files
+  in an hour it pauses until the hour is up and tells you.
+
+
+MAC / LINUX
+-----------
+Install Node.js 20+ (https://nodejs.org), then in a terminal:
+    ./install-mac-linux.sh
+    ./start-mac-linux.sh            (add --demo for the demo)

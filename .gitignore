@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Local setup and secrets
+.env
+.env.*
+*.local
+
+# Local data folders and logs
+.ultron/
+*.log
+npm-debug.log*
+
+# Temporary files and local archives
+*.tmp
+*.bak
+*.swp
+*.zip
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

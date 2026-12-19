@@ -1,0 +1,21 @@
+{
+  "name": "ultron",
+  "version": "8.8.0",
+  "description": "ULTRON - a personal AI assistant for your PC, powered by Claude",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "playwright-core": "1.65.2",
+    "zod": "^4.6.7"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ultron-token" content="__ULTRON_TOKEN__">
+  <title>ULTRON</title>
+  <link rel="icon" href="ultron.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/marked.umd.js" defer></script>
+  <script src="vendor/purify.min.js" defer></script>
+  <script src="wake.js" defer></script>
+  <link rel="preload" href="vendor/fonts/Silkscreen-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/fonts/Silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/fonts/JetBrainsMono-var.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="boot.js" defer></script>
+  <script src="space.js" defer></script>
+  <script src="gl.js" defer></script>
+  <script src="brain.js" defer></script>
+  <script src="mind.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- Boot: on screen before any script runs. app.js types the lines, then lifts it. -->
+  <div class="boot" id="boot">
+    <div class="boot-scan" aria-hidden="true"></div>
+    <div class="boot-frame" aria-hidden="true">
+      <div class="boot-core">
+        <svg viewBox="0 0 64 64">
+          <g class="ring outer"><circle cx="32" cy="32" r="29.5"/></g>
+          <g class="ring inner"><circle cx="32" cy="32" r="24"/></g>
+          <path class="hex" d="M32 9.5 51.5 20.75v22.5L32 54.5 12.5 43.25v-22.5z"/>
+          <path class="brows" d="M19.5 24.5 27.5 28.2 19.5 29.6z M44.5 24.5 36.5 28.2 44.5 29.6z"/>
+          <circle class="halo" cx="32" cy="38" r="9"/>
+          <circle class="eye" cx="32" cy="38" r="6.2" fill="url(#ucoreEye)"/>
+        </svg>
+      </div>
+      <div class="boot-title" data-text="ULTRON">ULTRON</div>
+      <p class="boot-sub" id="bootSub">Initializing</p>
+      <div class="boot-bar"><div id="bootBar"></div></div>
+      <ol class="boot-log" id="bootLog"></ol>
+    </div>
+    <p class="boot-hint" id="bootHint">Click, or press Enter, Space or Esc, to skip</p>
+    <p class="sr-only" id="bootSay" role="status" aria-live="polite">ULTRON is starting.</p>
+  </div>
+  <svg class="svg-defs" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="ucoreEye" cx="50%" cy="50%" r="50%">
+        <stop offset="0" stop-color="#fff4f2"/>
+        <stop offset=".3" stop-color="#ff7a6e"/>
+        <stop offset=".65" stop-color="#ff2436"/>
+        <stop offset="1" stop-color="#8a0014"/>
+      </radialGradient>
+    </defs>
+  </svg>
+  <canvas class="sky" id="sky" aria-hidden="true"></canvas>
+  <div class="app" id="app">
+    <!-- Sidebar: chats -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="ucore small" data-state="idle" data-kind="brand" aria-hidden="true"><canvas></canvas></div>
+        <span class="brand-name">ULTRON</span>
+        <span class="brand-ver" id="brandVer"></span>
+        <span class="brand-state" id="brandState" data-state="idle"><i class="dot"></i><span id="brandStateText">Idle</span></span>
+        <button class="icon-btn" id="collapseSidebar" title="Hide sidebar (Ctrl+B)" aria-label="Hide sidebar">
+          <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+      </div>
+      <button class="new-chat" id="newChat" title="New chat (Ctrl+K)">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        New chat
+      </button>
+      <div class="search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+        <input id="chatSearch" type="search" placeholder="Search chats and messages" aria-label="Search chats and messages" autocomplete="off" spellcheck="false">
+        <span class="search-count" id="chatSearchCount" aria-live="polite" hidden></span>
+        <button type="button" class="search-clear" id="chatSearchClear" title="Clear search" aria-label="Clear search" hidden><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <nav class="chat-list" id="chatList" aria-label="Chats"></nav>
+      <div class="sidebar-foot">
+        <button class="foot-btn" id="shortcutsBtn" title="Keyboard shortcuts (?)">
+          <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+          Shortcuts
+        </button>
+        <button class="foot-btn" id="openSettings" title="Settings (Ctrl+,)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          Settings
+        </button>
+        <div class="status" id="statusLine"><span class="dot"></span><span id="statusText">Connecting…</span></div>
+      </div>
+    </aside>
+
+    <!-- Main: conversation -->
+    <main class="main">
+      <div class="controls-banner" id="controlsBanner" hidden role="status">
+        <span class="pulse"></span>
+        <strong>ULTRON HAS THE CONTROLS</strong>
+        <span>Push your mouse into the top-left corner of the screen, or press Esc here, to stop it.</span>
+      </div>
+      <div class="doctor-banner" id="doctorBanner" hidden role="status">
+        <span class="dot"></span>
+        <span id="doctorBannerText"></span>
+        <button type="button" class="btn ghost" id="doctorOpen">Open systems check</button>
+        <button type="button" class="icon-btn" id="doctorDismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <header class="topbar">
+        <button class="icon-btn" id="showSidebar" title="Show sidebar (Ctrl+B)" aria-label="Show sidebar" hidden>
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <button class="icon-btn chat-export" id="exportChatBtn" type="button" title="Copy chat as Markdown (Ctrl+Shift+E)" aria-label="Copy chat as Markdown" disabled>
+          <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M9 13h6M9 17h4"/></svg>
+        </button>
+        <button class="icon-btn chat-export" id="downloadChatBtn" type="button" title="Save chat as a Markdown file (.md)" aria-label="Save chat as a Markdown file" disabled>
+          <svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/></svg>
+        </button>
+        <h1 class="chat-title" id="chatTitle">New chat</h1>
+        <div class="topbar-right">
+          <button type="button" class="hack-btn" id="hackBtn" aria-pressed="false" title="HACK MODE: total control for every brain, with no safety net"><span class="hack-dot" aria-hidden="true"></span><span class="hack-text" data-text="HACK MODE">HACK<span class="hack-more"> MODE</span></span></button>
+          <div class="status-cluster">
+          <div class="usage-wrap">
+            <button class="usage-chip" id="usageChip" type="button" title="Token usage" aria-expanded="false">
+              <svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+              <span id="usageLine">0 tokens</span>
+            </button>
+            <div class="usage-pop" id="usagePop" hidden></div>
+          </div>
+          <button class="wake-chip" id="wakeChip" type="button" title="Listening for &quot;Ultron&quot;. Click to stop." hidden>
+            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            <span id="wakeText">Listening</span>
+          </button>
+          </div>
+          <button class="mind-btn" id="mindBtn" type="button" title="Mind: every chat and memory as a dot (M)" aria-label="Open the mind">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><circle cx="5" cy="6" r="1.6"/><circle cx="19" cy="6" r="1.6"/><circle cx="5" cy="18" r="1.6"/><circle cx="19" cy="18" r="1.6"/><path d="M6.3 7l4.1 3.6M17.7 7l-4.1 3.6M6.3 17l4.1-3.6M17.7 17l-4.1-3.6"/></svg>
+            <span>Mind</span>
+          </button>
+          <div class="brain-wrap">
+            <button class="brain-btn" id="brainBtn" type="button" title="Model and effort" aria-expanded="false" aria-haspopup="true">
+              <svg viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h1V4z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3h-1V4z"/></svg>
+              <span id="brainLabel">Brain</span>
+              <svg viewBox="0 0 24 24" class="chev"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="brain-pop" id="brainPop" hidden>
+              <label class="field">Brain <select id="modelSelect" aria-label="Brain"></select></label>
+              <p class="muted small" id="brainNote"></p>
+              <p class="muted small" id="brainCosts"></p>
+              <div id="effortField">
+                <label class="field">Effort <select id="effortSelect" aria-label="Effort"></select></label>
+                <p class="muted small">Higher effort thinks longer and costs more.</p>
+              </div>
+            </div>
+          </div>
+          <button class="icon-btn" id="toggleVoice" title="Read replies aloud" aria-pressed="false" aria-label="Read replies aloud">
+            <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+          </button>
+          <button class="icon-btn" id="toggleHud" title="Command panel (Ctrl+J)" aria-pressed="true" aria-label="Command panel">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="thread" id="thread" aria-live="polite">
+        <div class="welcome" id="welcome">
+          <div class="ucore big" id="welcomeCore" data-state="idle" data-kind="welcome" aria-hidden="true" title="Drag to spin it, click to open the mind (M)"><canvas></canvas></div>
+          <h2 id="greeting">Good evening, sir.</h2>
+          <p class="sub" id="welcomeSub">All systems online. What do you need?</p>
+          <div class="setup-banner" id="setupBanner" hidden>
+            <div>
+              <strong>One step left: sign in.</strong>
+              <span>Ultron runs on Claude. Sign in with an Anthropic Console account, or paste an API key.</span>
+            </div>
+            <button class="btn primary" id="bannerSignIn">Sign in</button>
+          </div>
+          <div class="quick" id="quickActions"></div>
+        </div>
+        <div class="messages" id="messages"></div>
+      </section>
+      <button type="button" class="jump-latest" id="jumpLatest" hidden title="Jump to the latest message (Ctrl+End)" aria-live="polite">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+        <span id="jumpLatestText">Jump to latest</span>
+      </button>
+
+      <footer class="composer-wrap">
+        <div class="drop-hint" id="dropHint" hidden>Drop files to attach</div>
+        <div class="fresh-banner" id="freshBanner" hidden role="status">
+          <span class="dot"></span>
+          <span id="freshText">This chat is long.</span>
+          <button type="button" class="btn primary" id="freshGo">Fresh start</button>
+          <button type="button" class="btn ghost" id="freshNotNow">Not now</button>
+        </div>
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="attachments" id="attachments"></div>
+          <textarea id="input" rows="1" placeholder="Message Ultron…" aria-label="Message Ultron"></textarea>
+          <div class="composer-bar">
+            <div class="left">
+              <button type="button" class="icon-btn" id="attachBtn" title="Attach files or images" aria-label="Attach">
+                <svg viewBox="0 0 24 24"><path d="M21 12.5l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="screenBtn" title="Ask about my screen" aria-label="Ask about my screen">
+                <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="improveBtn" aria-pressed="false" title="Self-improve: this message upgrades ULTRON itself" aria-label="Self-improve">
+                <svg viewBox="0 0 24 24"><path d="M12 20V9M7 13l5-5 5 5"/><path d="M5 4h14"/></svg>
+              </button>
+              <input type="file" id="fileInput" multiple hidden>
+              <span class="hint">Enter to send · Shift+Enter for a new line</span>
+            </div>
+            <div class="right">
+              <button type="button" class="icon-btn mic" id="micBtn" title="Talk to Ultron" aria-label="Talk to Ultron">
+                <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+              </button>
+              <button type="submit" class="send" id="sendBtn" title="Send" aria-label="Send">
+                <svg viewBox="0 0 24 24" class="i-send"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                <svg viewBox="0 0 24 24" class="i-stop"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+              </button>
+            </div>
+          </div>
+        </form>
+        <p class="footnote" id="footnote">Enter sends · Esc stops · M mind · ? shortcuts · full PC access, can't-undo commands ask first</p>
+      </footer>
+    </main>
+
+    <!-- HUD: command panel -->
+    <aside class="hud" id="hud" aria-label="Command panel">
+      <div class="hud-head">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" class="tab" id="tabUltron" aria-selected="true">Ultron<span class="tab-badge" id="ultronBadge" hidden></span></button>
+          <button type="button" role="tab" class="tab" id="tabPictures" aria-selected="false">Pictures</button>
+          <button type="button" role="tab" class="tab" id="tabBrowser" aria-selected="false"><span class="live-dot" id="browserDot"></span>Browser</button>
+        </div>
+        <span class="clock" id="clock">--:-- ET</span>
+      </div>
+
+      <section class="browser-pane" id="browserPane" hidden>
+        <div class="bbar">
+          <button type="button" class="icon-btn" id="bBack" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <button type="button" class="icon-btn" id="bFwd" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+          <button type="button" class="icon-btn" id="bReload" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+          <form class="burl" id="bUrlForm"><input id="bUrl" placeholder="Type an address, or ask Ultron to open something" spellcheck="false" autocomplete="off" aria-label="Address"></form>
+        </div>
+        <div class="bview" id="bView" tabindex="0" aria-label="Ultron's browser. Click and type here to use it.">
+          <img id="bFrame" alt="">
+          <div class="bempty" id="bEmpty">
+            <img src="ultron.svg" alt="">
+            <strong>Ultron's browser is closed</strong>
+            <span>Ask Ultron to open a site, a local app or a file, or type an address above. It's Ultron's own private browser, separate from yours.</span>
+          </div>
+          <div class="bdriving" id="bDriving" hidden><span class="pulse"></span>Ultron is driving</div>
+        </div>
+        <p class="bhint">Click, scroll and type in the picture to use it yourself.</p>
+      </section>
+
+      <section class="pictures-pane" id="picturesPane" hidden>
+        <div class="pics-bar">
+          <span class="pics-count" id="picturesCount">No pictures yet</span>
+          <button type="button" class="btn ghost pic-folder" id="picturesFolder">Open folder</button>
+        </div>
+        <div class="pics-tools">
+          <div class="search pics-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+            <input id="picturesSearch" type="search" placeholder="Search pictures" aria-label="Search pictures" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="button" class="btn ghost pic-fav-filter" id="picturesFavFilter" aria-pressed="false" title="Show favorites only">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1L3.2 9.4l6.1-.9z"/></svg>
+            Favorites
+          </button>
+        </div>
+        <div class="pic-grid" id="pictureGrid"></div>
+        <p class="muted small pics-empty" id="picturesEmpty">Pictures you make or find will show here.</p>
+      </section>
+
+      <div class="command-pane" id="ultronPane">
+
+      <section class="card inbox-card" id="inboxCard" hidden>
+        <div class="card-head"><h3>Inbox</h3><span class="small" id="inboxCount"></span></div>
+        <p class="muted small">Ultron hit a decision while working on its own. Your answer starts it again.</p>
+        <ul class="inbox" id="inboxList"></ul>
+      </section>
+
+      <section class="card" id="tokensCard">
+        <div class="card-head"><h3>Tokens today</h3><span class="small" id="usageTodayCost">$0.00</span></div>
+        <div class="usage-grid" id="usageToday"></div>
+        <div class="meter-block" id="budgetBlock" hidden>
+          <div class="meter-label"><span id="budgetLabel"></span><span id="budgetPct"></span></div>
+          <div class="meter"><div id="budgetBar"></div></div>
+        </div>
+      </section>
+
+      <section class="card" id="projectCard">
+        <div class="card-head"><h3>Projects</h3><span class="muted small" id="projectCount"></span></div>
+        <ul class="tasks" id="projectList"></ul>
+        <p class="muted small" id="projectHint">Ultron keeps a notebook for work that spans days: what it's for, where it stands, what's next. Say "start a project for my recipe app" or "continue the website".</p>
+      </section>
+
+      <section class="card" id="taskCard">
+        <div class="card-head"><h3>Scheduled</h3><span class="muted small" id="taskCount"></span></div>
+        <ul class="tasks" id="taskList"></ul>
+        <p class="muted small" id="taskHint">Ultron can work on its own at set times. Ask it, e.g. "every weekday at 8:45, brief me on my day".</p>
+      </section>
+
+      <section class="card" id="watcherCard">
+        <div class="card-head"><h3>Watchers</h3><span class="muted small" id="watcherCount"></span></div>
+        <ul class="tasks" id="watcherList"></ul>
+        <p class="muted small" id="watcherHint">Ultron can act when a file lands in a folder. Ask it, e.g. "when a CSV lands in Downloads, add the new rows to my notes".</p>
+      </section>
+
+      <section class="card" id="activityCard">
+        <div class="card-head"><h3>Activity today</h3><span class="muted small" id="activityCount"></span></div>
+        <ul class="activity" id="activityList"></ul>
+        <p class="muted small" id="activityHint">Everything Ultron does with its tools shows here, including what it does on its own: commands, files, web pages, the mouse.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h3>Memory</h3></div>
+        <ul class="memory" id="memoryList"></ul>
+        <form class="add-memory" id="memoryForm">
+          <input name="fact" placeholder="Teach Ultron something…" aria-label="New memory">
+        </form>
+      </section>
+
+      <section class="card" id="skillsCard">
+        <div class="card-head"><h3>Learned skills</h3><span class="muted small" id="skillsCount"></span></div>
+        <ul class="memory skills-list" id="hudSkillList"></ul>
+      </section>
+
+      <section class="card" id="sandboxCard">
+        <div class="card-head"><h3>Sandbox</h3><span class="small" id="sandboxStatus">-</span></div>
+        <p class="muted small" id="sandboxNote">A throwaway Windows where Ultron has total control. Everything inside is wiped when it closes.</p>
+        <div class="row-end"><button type="button" class="btn ghost" id="sandboxStop" hidden>Close</button><button type="button" class="btn" id="sandboxStart">Open sandbox</button></div>
+      </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Keyboard shortcuts -->
+  <dialog class="modal shortcuts-modal" id="shortcutsModal" aria-labelledby="shortcutsTitle">
+    <form method="dialog" class="modal-body">
+      <header class="modal-head">
+        <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <section class="shortcuts-panel">
+        <div class="sc-grid">
+          <div class="sc-group">
+            <h3>Move around</h3>
+            <div class="sc-row"><span>New chat</span><span class="keys"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
+            <div class="sc-row"><span>Search chats and messages</span><span class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd></span></div>
+            <div class="sc-row"><span>Show or hide sidebar</span><span class="keys"><kbd>Ctrl</kbd><kbd>B</kbd></span></div>
+            <div class="sc-row"><span>Show or hide command panel</span><span class="keys"><kbd>Ctrl</kbd><kbd>J</kbd></span></div>
+            <div class="sc-row"><span>Open mind map</span><span class="keys"><kbd>M</kbd></span></div>
+            <div class="sc-row"><span>Search inside the Mind</span><span class="keys"><kbd>/</kbd></span></div>
+            <div class="sc-row"><span>Open Settings</span><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
+            <div class="sc-row"><span>This shortcut list</span><span class="keys"><kbd>?</kbd></span></div>
+          </div>
+          <div class="sc-group">
+            <h3>Write and act</h3>
+            <div class="sc-row"><span>Focus the message box</span><span class="keys"><kbd>Ctrl</kbd><kbd>/</kbd></span></div>
+            <div class="sc-row"><span>Send message</span><span class="keys"><kbd>Enter</kbd></span></div>
+            <div class="sc-row"><span>New line in message</span><span class="keys"><kbd>Shift</kbd><kbd>Enter</kbd></span></div>
+            <div class="sc-row"><span>Stop Ultron / close overlay</span><span class="keys"><kbd>Esc</kbd></span></div>
+            <div class="sc-row"><span>Jump to the latest message</span><span class="keys"><kbd>Ctrl</kbd><kbd>End</kbd></span></div>
+            <div class="sc-row"><span>Copy chat as Markdown</span><span class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></span></div>
+            <div class="sc-row"><span>Attach files</span><span class="keys"><kbd>Drag</kbd><kbd>&amp; drop</kbd></span></div>
+          </div>
+        </div>
+        <p class="sc-tip muted small">Click the core or press <kbd>M</kbd> to open the Mind. Press <kbd>C</kbd> inside the Mind to come back to the chat.</p>
+      </section>
+      <footer class="modal-foot">
+        <span class="muted small">Press ? anywhere in the chat to open this list.</span>
+        <button class="btn primary" value="close">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Local brain: scan this PC before the switch -->
+  <dialog class="modal local-scan" id="localModal" aria-labelledby="localModalTitle">
+    <div class="modal-body">
+      <header class="modal-head">
+        <h2 id="localModalTitle">Local brain</h2>
+        <button type="button" class="icon-btn" id="localModalClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <section>
+        <h3>This PC</h3>
+        <p class="small" id="localScanStatus" role="status">Scanning this PC…</p>
+        <p class="small" id="localScanPc"></p>
+        <p class="muted small" id="localScanFit"></p>
+        <p class="small" id="localScanRec"></p>
+      </section>
+      <section>
+        <h3>Ollama</h3>
+        <p class="small" id="localScanOllama">Checking Ollama…</p>
+        <label class="field">Model <select id="localScanModel" disabled></select></label>
+        <p class="small" id="localScanInstallRow" hidden>
+          <button type="button" class="btn primary" id="localScanInstall">Install</button>
+          <span class="muted small" id="localScanInstallStatus"></span>
+        </p>
+        <p class="small local-warn" id="localScanWarn" hidden></p>
+        <div class="row">
+          <button type="button" class="btn ghost" id="localScanRefresh">Check again</button>
+        </div>
+      </section>
+      <footer class="modal-foot">
+        <span class="muted small" id="localScanFoot"></span>
+        <span class="row">
+          <button type="button" class="btn ghost" id="localScanCancel">Cancel</button>
+          <button type="button" class="btn primary" id="localScanGo" disabled>Switch to Local</button>
+        </span>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog class="modal" id="settingsModal">
+    <form method="dialog" class="modal-body" id="settingsForm">
+      <header class="modal-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+
+      <section>
+        <h3>Sign in</h3>
+        <p class="muted" id="authStatus">Checking…</p>
+        <div class="row">
+          <button type="button" class="btn primary" id="consoleSignIn">Sign in with Anthropic Console</button>
+          <a class="btn ghost" href="https://platform.claude.com" target="_blank" rel="noopener">Open Console</a>
+        </div>
+        <p class="muted small">A browser tab opens: sign in (or create an account) and approve. Usage is billed to that Console account, separate from a claude.ai plan.</p>
+        <label class="field">Or paste an API key
+          <div class="row">
+            <input type="password" id="apiKey" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn" id="saveKey">Save key</button>
+            <button type="button" class="btn ghost" id="clearKey">Remove</button>
+          </div>
+        </label>
+      </section>
+
+      <section id="doctorSection">
+        <h3>Systems check</h3>
+        <p class="muted small">Checks every part of Ultron on this PC. The full check also opens and closes Ultron's browser and sends a test pop-up.</p>
+        <ul class="checks" id="doctorList"></ul>
+        <div class="row">
+          <button type="button" class="btn primary" id="doctorRun">Run full check</button>
+          <button type="button" class="btn ghost" id="doctorCopy" disabled>Copy report</button>
+          <span class="muted small" id="doctorWhen"></span>
+        </div>
+      </section>
+
+      <section>
+        <h3>Brain</h3>
+        <div class="grid2">
+          <label class="field">Model <select id="setModel"></select></label>
+          <label class="field">Effort <select id="setEffort"></select></label>
+        </div>
+        <p class="muted small" id="modelNote"></p>
+        <label class="field">Screen detail
+          <select id="setScreenDetail">
+            <option value="low">Low · about 800 tokens a look</option>
+            <option value="medium">Medium · about 1,200 tokens a look (default)</option>
+            <option value="standard">Standard · about 1,600 tokens a look</option>
+            <option value="high">High · about 4,800 tokens a look</option>
+          </select>
+        </label>
+        <p class="muted small">How sharp the picture is when a brain looks at your screen. Brains read the screen as text first and only take a picture when they need one. Lower is cheaper and faster; higher reads small print better.</p>
+      </section>
+
+      <section id="localSection">
+        <h3>Local brain</h3>
+        <p class="muted small" id="localAbout">A free brain on this PC, through Ollama, for when credits run out. It works like Claude: commands, files, the screen, the mouse and keyboard, and the browser, with the same safety check. Qwen3 8B or larger gives the best answers and tool use; smaller or older models are quicker but slip more.</p>
+        <label class="toggle"><input type="checkbox" id="setLocalTools"><span></span>
+          <div><strong>Let the local brain use tools</strong><small>Commands, files, the screen, mouse and keyboard, the browser and every Ultron tool. Models with built-in tool support work best. Off: it only talks.</small></div>
+        </label>
+        <p class="small" id="localStatus">Checking Ollama…</p>
+        <label class="field">Model <select id="localModel"></select></label>
+        <p class="small" id="localInstallRow" hidden>
+          <button type="button" class="btn primary" id="localInstall">Install</button>
+          <span class="muted small" id="localInstallStatus"></span>
+        </p>
+        <p class="muted small" id="localPc"></p>
+        <p class="small" id="localRec"></p>
+        <p class="small" id="localTune"></p>
+        <p class="small local-warn" id="localWarn" hidden></p>
+        <div class="row">
+          <button type="button" class="btn" id="localTest" disabled>Test</button>
+          <button type="button" class="btn ghost" id="localRefresh">Check again</button>
+          <span class="muted small" id="localTestResult"></span>
+        </div>
+      </section>
+
+      <section>
+        <h3>Spending</h3>
+        <label class="field">Daily spending limit in dollars (0 = no limit) <input type="number" id="setBudget" min="0" max="10000" step="any" inputmode="decimal"></label>
+        <label class="field">Switch to Haiku after this much today, in dollars (0 = off) <input type="number" id="setSaver" min="0" max="10000" step="any" inputmode="decimal"></label>
+        <p class="muted small">A reply stops once it runs past what is left today, and no new replies start once the limit is used up. Counted from Anthropic's exact cost of Ultron's own replies, reset at midnight.</p>
+      </section>
+
+      <section id="mindSection">
+        <h3>Mind</h3>
+        <label class="field">Chat digests
+          <select id="setDigests">
+            <option value="auto">Local brain, then Haiku (about $0.0005 each)</option>
+            <option value="local">Local brain only (free)</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <p class="muted small">A few lines per finished chat, written in the background so Ultron can trace old chats instead of rereading them. Never while Ultron is working; Haiku writes at most 40 a day and never past your spending limit. With Off, Fresh start uses a free digest made from the chat's own words.</p>
+      </section>
+
+      <section>
+        <h3>Safety</h3>
+        <label class="toggle" id="guardRow"><input type="checkbox" id="setGuard"><span></span>
+          <div><strong>Ask before can't-undo commands</strong><small>Formatting drives, deleting whole system or user folders, switching off antivirus, running code piped from the internet, sending password files online, shutting down. Everything else runs without asking.</small></div>
+        </label>
+        <label class="toggle hack"><input type="checkbox" id="setHack"><span></span>
+          <div><strong>HACK MODE</strong><small>Every brain, Claude and local (abliterated ones too), gets full control of this PC with no safety net: nothing asks first, no backups or undo, no activity log, no limits when it works on its own. Your Stop button and the top-left mouse corner still stop it.</small></div>
+        </label>
+      </section>
+
+      <section>
+        <h3>You</h3>
+        <div class="grid2">
+          <label class="field">Ultron calls you <input id="setAddress" maxlength="40"></label>
+          <label class="field">Theme <select id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        </div>
+        <label class="field">Start-up sequence
+          <select id="setBoot">
+            <option value="full">Full: ULTRON reports what it controls on this PC</option>
+            <option value="short">Short: a quick status</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <label class="field">Effects
+          <select id="setEffects">
+            <option value="full">Full: the core turns and leans with your mouse</option>
+            <option value="calm">Calm: slower, lighter on the PC</option>
+            <option value="off">Off: everything holds still</option>
+          </select>
+        </label>
+        <label class="field">Home folder for commands <input id="setWorkDir" spellcheck="false"></label>
+        <label class="toggle"><input type="checkbox" id="setVoice"><span></span>
+          <div><strong>Read replies aloud</strong><small>Uses your PC's built-in voices.</small></div>
+        </label>
+        <label class="toggle"><input type="checkbox" id="setWake"><span></span>
+          <div><strong>Wake word: "Ultron, ..."</strong><small>While this window is open, say "Ultron" and your request, hands-free; Ultron answers out loud. Uses the microphone and the browser's online speech service (Edge sends what it hears to Microsoft to turn it into text).</small></div>
+        </label>
+      </section>
+
+      <section>
+        <h3>Skills Ultron taught itself</h3>
+        <ul class="memory skills-list" id="skillList"></ul>
+        <p class="muted small">Ultron writes one when it works out something worth reusing, or when you say "remember how to do this". Each one loads into every chat after it is saved.</p>
+      </section>
+
+      <section id="improveSection">
+        <h3>Self-improve</h3>
+        <p class="muted small">Switch on the upgrade button by the message box, then say what ULTRON should change about itself. It edits a copy of its own code, then checks the copy: syntax, every test, and a test boot. Your data folder is never part of it.</p>
+        <label class="toggle"><input type="checkbox" id="setImproveReview"><span></span>
+          <div><strong>Let me review upgrades first</strong><small>On: a finished upgrade waits for you to click Apply. Off: an upgrade that passes every check goes live by itself and ULTRON restarts, rolling back on its own if the new version fails to start.</small></div>
+        </label>
+        <p class="small" id="improveLast">Checking…</p>
+        <ul class="improve-list" id="improveJobs"></ul>
+        <h4 class="sub-head">Saved versions</h4>
+        <ul class="improve-list" id="improveBackups"></ul>
+      </section>
+
+      <section>
+        <h3>Ultron</h3>
+        <label class="toggle" id="autostartRow" hidden><input type="checkbox" id="setAutostart"><span></span>
+          <div><strong>Start Ultron's core when Windows starts</strong><small>Runs quietly in the background with no window, so scheduled tasks still happen after a restart. You can also switch it off in Task Manager, under Startup apps.</small></div>
+        </label>
+        <div class="row wrap">
+          <button type="button" class="btn ghost" data-folder="data">Open data folder</button>
+          <button type="button" class="btn ghost" data-folder="screenshots">Screenshots</button>
+          <button type="button" class="btn ghost" data-folder="logs">Logs</button>
+          <button type="button" class="btn danger" id="shutdown">Shut down Ultron</button>
+        </div>
+        <p class="muted small" id="aboutLine"></p>
+      </section>
+      <footer class="modal-foot">
+        <span class="muted small" id="settingsSaved"></span>
+        <button class="btn primary" value="close">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- The Mind: every chat, note, skill, project, task, watcher, question and trade as a dot -->
+  <section class="mind" id="mind" hidden aria-label="Ultron's mind">
+    <canvas class="mind-canvas" id="mindCanvas" aria-label="Ultron's brain: hover a dot to read it, click to open it"></canvas>
+    <div class="mind-tags" id="mindTags"></div>
+    <div class="mind-state"><div class="big" id="mindState">Idle</div><div class="when" id="mindWhen"></div></div>
+    <div class="mind-search"><input id="mindSearch" type="search" placeholder="Search the mind" aria-label="Search the mind" autocomplete="off" spellcheck="false"><span id="mindFound"></span></div>
+    <div class="mind-status"><span class="pill"><span class="dot"></span><span id="mindStatus">Idle</span></span></div>
+    <div class="mind-controls">
+      <button type="button" class="pill" id="mindStop" title="Stop Ultron" hidden>Stop</button>
+      <button type="button" class="pill quiet" id="mindChat" title="Back to the chat (C)">Chat</button>
+      <button type="button" class="pill quiet" id="mindPause" aria-pressed="false" title="Hold the brain still">Pause</button>
+      <button type="button" class="pill quiet icon" id="mindClose" aria-label="Close the mind (Esc)">✕</button>
+    </div>
+    <section class="glass mind-systems" id="mindSystems" aria-label="Systems"></section>
+    <section class="glass mind-stream" aria-label="Thought stream"><div class="head"><span>Thought stream</span><span id="mindLive">Idle</span></div><div id="mindStream"></div></section>
+    <form class="glass mind-input" id="mindForm" autocomplete="off"><span class="who">Ultron</span><input id="mindInput" placeholder="Online and listening." aria-label="Message Ultron"><button type="submit" class="pill quiet icon" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>
+    <div class="controls-banner" id="mindControls" hidden role="status"><span class="pulse"></span><strong>ULTRON HAS THE CONTROLS</strong><span>Push your mouse into the screen's top-left corner, or press Stop, to stop it.</span></div>
+    <div class="mind-card" id="mindCard" hidden></div>
+    <div class="mind-hint"><b>Drag</b> to turn · <b>scroll</b> to zoom · / to type · Esc closes · <b>C</b> chat · click a region's tag to hide it</div>
+  </section>
+
+  <!-- Preview a picture large -->
+  <dialog class="modal lightbox" id="lightboxModal" aria-label="Picture preview">
+    <div class="lightbox-body">
+      <button type="button" class="icon-btn lightbox-close" id="lightboxClose" aria-label="Close preview" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div class="lightbox-stage">
+        <button type="button" class="icon-btn lightbox-nav lightbox-prev" id="lightboxPrev" aria-label="Previous picture" title="Previous (Left arrow)" hidden><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <img id="lightboxImg" alt="Picture preview">
+        <button type="button" class="icon-btn lightbox-nav lightbox-next" id="lightboxNext" aria-label="Next picture" title="Next (Right arrow)" hidden><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="lightbox-bar" id="lightboxBar" hidden>
+        <div class="lightbox-caption">
+          <div class="lightbox-prompt" id="lightboxPrompt"></div>
+          <div class="lightbox-meta" id="lightboxMeta"></div>
+        </div>
+        <div class="lightbox-actions">
+          <button type="button" class="icon-btn lightbox-fav" id="lightboxFav" aria-label="Add to favorites" aria-pressed="false" title="Add to favorites"><svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1L3.2 9.4l6.1-.9z"/></svg></button>
+          <button type="button" class="btn ghost lightbox-save" id="lightboxSave" title="Save a copy in your Downloads folder">Save copy</button>
+          <button type="button" class="btn ghost lightbox-open" id="lightboxOpen" title="Open this picture in Ultron's browser panel">Open</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="notes" id="notes" aria-live="polite"></div>
+</body>
+</html>
