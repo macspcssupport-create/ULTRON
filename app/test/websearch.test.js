@@ -7,6 +7,7 @@ import {
   parseDuckDuckGoResults,
   parseDuckDuckGoLite,
   parseDuckDuckGoInstant,
+  rankResults,
   searchWeb,
 } from '../src/websearch.js';
 
@@ -175,6 +176,45 @@ test('compactQuery turns natural questions into a few keywords', () => {
   assert.equal(compactQuery('Lamborghini Temerario MSRP'), 'lamborghini temerario');
   assert.equal(compactQuery('Lamborghini Temerario'), '');
   assert.equal(compactQuery('weather'), '');
+});
+
+test('compactQuery keeps versions, prices and search operators, and drops bare years', () => {
+  assert.equal(compactQuery('python 3.13 release notes'), 'python 3.13 release');
+  assert.equal(compactQuery('best laptop under $1000'), 'laptop under 1000');
+  assert.equal(compactQuery('best laptop under $1,250'), 'laptop under 1250');
+  assert.equal(compactQuery('best laptop under 1000'), 'laptop under 1000');
+  assert.equal(compactQuery('site:youtube.com careers'), '', 'site: queries must not be rewritten');
+  assert.equal(compactQuery('inurl:careers youtube'), '', 'inurl: queries must not be rewritten');
+  assert.equal(compactQuery('"best laptop" under 1000'), '', 'quoted phrases must not be rewritten');
+});
+
+test('rankResults does not let filler words lift an off-topic page above the real topic', () => {
+  const results = [
+    { title: 'BEST Definition & Meaning - Merriam-Webster', url: 'https://www.merriam-webster.com/dictionary/best', snippet: 'best adjective, adverb (HIGHEST QUALITY).' },
+    { title: 'Laptops & Notebook Computers - Best Buy', url: 'https://www.bestbuy.com/site/computers-pcs/laptop-computers/abcat0502000.c', snippet: 'Shop laptops, notebooks and 2-in-1 computers.' },
+  ];
+  const ranked = rankResults(results, 'best laptop under $1000');
+  assert.match(ranked[0].url, /bestbuy\.com/, 'the laptop page ranks above the dictionary page for "best"');
+  assert.match(ranked[1].title, /BEST Definition/);
+});
+
+test('searchWeb does not ask Bing again with a shortened query when sir used a site: operator', async () => {
+  const calls = [];
+  const fetchFn = async (url) => {
+    calls.push(String(url));
+    if (String(url) === 'https://lite.duckduckgo.com/lite/') return textResponse('<html>no results</html>');
+    if (String(url).startsWith('https://www.bing.com/')) {
+      return textResponse('<ol><li class="b_algo"><h2><a href="https://www.youtube.com/about/careers/">YouTube Careers</a></h2><p>Jobs at YouTube.</p></li></ol>');
+    }
+    if (String(url).startsWith('https://en.wikipedia.org/')) return textResponse(JSON.stringify({ query: { search: [] } }), { type: 'application/json' });
+    throw new Error(`unexpected ${url}`);
+  };
+  const r = await searchWeb({ query: 'site:youtube.com careers', fetchFn });
+  assert.equal(r.engine, 'bing');
+  assert.equal(r.results[0].url, 'https://www.youtube.com/about/careers/');
+  const bingCalls = calls.filter((u) => u.startsWith('https://www.bing.com/'));
+  assert.equal(bingCalls.length, 1, 'Bing gets the query once, unchanged');
+  assert.match(bingCalls[0], /q=site%3Ayoutube\.com%20careers/);
 });
 
 test('searchWeb uses DuckDuckGo Lite first and does not call later engines when it has results', async () => {

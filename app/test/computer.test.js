@@ -515,6 +515,27 @@ test('focus_window says so when Windows refuses', () => withComputerOpts(richHel
   await assert.rejects(c.act('focus_window', { window: 'notepad' }), /wouldn't bring "Untitled - Notepad" to the front/);
 }));
 
+test('window on an acting step brings that window to the front first', () => withComputerOpts(richHelper(), {}, async (c) => {
+  c.helper.calls.length = 0;
+  const r = await c.act('type', { text: 'hello', window: 'Calculator' });
+  assert.deepEqual(names(c), ['cursor', 'windows', 'focus_window', 'text']);
+  assert.deepEqual(c.helper.calls[2][1], { hwnd: 9 });
+  assert.equal(c.helper.calls[3][1].text, 'hello');
+  assert.deepEqual(r, { done: 'type', focused: { title: 'Calculator', process: 'CalculatorApp' } });
+}));
+
+test('window on an acting step with no match fails before any typing', () => withComputerOpts(richHelper(), {}, async (c) => {
+  c.helper.calls.length = 0;
+  await assert.rejects(c.act('type', { text: 'youtube.com', window: 'Google Chrome' }), /No open window matches "Google Chrome"/);
+  assert.deepEqual(names(c), ['cursor', 'windows'], 'nothing was typed');
+}));
+
+test('window with click_element asks for focus_window and observe first', () => withComputerOpts(richHelper(), {}, async (c) => {
+  c.helper.calls.length = 0;
+  await assert.rejects(c.act('click_element', { element: 1, window: 'Calculator' }), /focus_window first, then observe/);
+  assert.equal(names(c).some((x) => x === 'focus_window' || x === 'click' || x === 'move'), false);
+}));
+
 test('bestWindow ranks title, app name and parts, and prefers the window in front among equals', () => {
   const list = [
     { title: 'Docs - Chrome', process: 'chrome', hwnd: 1 },

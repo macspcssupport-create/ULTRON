@@ -1,4 +1,4 @@
-ULTRON v10.11 - your personal AI system, powered by Claude
+ULTRON v10.12 - your personal AI system, powered by Claude
 ==========================================================
 
 Ultron is Claude (the same engine as Claude Code) running on your own PC, with
@@ -22,7 +22,7 @@ INSTALL (one time, about 5-10 minutes)
 STEP 1 - UNZIP
 1. Right-click the downloaded zip and choose "Extract All...". Pick a
    folder that can stay in place, like Documents, and click Extract (the
-   zip makes a folder such as Documents\ULTRON-v10.11-github). Do not run
+   zip makes a folder such as Documents\ULTRON-v10.12-github). Do not run
    Ultron from inside the zip.
 2. Open the extracted folder: it holds "INSTALL ULTRON.bat",
    "START ULTRON.bat", the "app" folder, and this file.
@@ -130,6 +130,41 @@ UPDATING FROM AN OLDER ULTRON
    Systems check. If Start with Windows says it is set to another copy,
    click "Turn on" so Windows starts this one.
 4. Delete the old folder once you are happy.
+
+
+NEW IN v10.12
+-------------
+Built on v10.11 with a new open tool and fixes for opening sites, apps and
+pages.
+
+Opening sites and apps:
+- New open tool for both brains (Claude and the local brain): "open YouTube",
+  "open Gmail in Chrome", "open Notepad" now opens the site, app or file on
+  your real desktop, in your default browser or the one you name (chrome,
+  edge, brave, firefox, opera, vivaldi). Ultron's own browser stays a
+  private browser without your logins.
+- The computer tool now honors window: when you name a window on type, key
+  or a click, Ultron brings that window to the front first. Before, text
+  could land in the wrong window, such as Ultron's own input box.
+- The local brain now knows the difference between open (your real browser),
+  the computer tool and its private browser, and it gets a reminder if it
+  says something opened when only text was typed on screen.
+- Typing and clicking now check that Windows really accepted the input. If
+  a key or click was blocked (for example by an administrator window or the
+  lock screen), Ultron reports it instead of saying it worked, and held keys
+  such as Ctrl are released so they never stay stuck.
+
+Fixes:
+- Ultron's browser now waits for the words on the page to appear after it
+  opens a site or goes back, forward or reloads. YouTube and other script-built
+  pages no longer come back as an empty shell.
+- Web search keeps version numbers, prices and search operators (site:,
+  quotes) in the query, and filler words like "best" no longer put a
+  dictionary page above the real topic.
+- Window focus waits longer for slow apps to come to the front.
+
+- The version is now 10.12.0 (shown as v10.12 in the window). Self-upgrades
+  move it to 10.12.1, then higher.
 
 
 NEW IN v10.11
@@ -515,7 +550,7 @@ Self-improve:
 - Settings > Self-improve > "Let me review upgrades first" makes a finished
   upgrade wait for you (Apply & restart, Discard, See changes). The same
   section lists past upgrades and keeps the last 5 versions to roll back to.
-- Each upgrade raises the version by one step (10.11.0, then 10.11.1). Upgrades
+- Each upgrade raises the version by one step (10.12.0, then 10.12.1). Upgrades
   can't add npm packages, and the swap works on Windows only. Your data folder
   (%APPDATA%\Ultron) is never part of an upgrade.
 

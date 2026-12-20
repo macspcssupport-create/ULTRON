@@ -343,6 +343,14 @@ export class Computer {
         if (!ACTING.has(action)) throw new Error(`Unknown action "${action}"`);
     }
     await this.#emergencyStop();
+    // A window named on any acting step comes to the front first, so type, key and
+    // clicks land in the app the model meant instead of whatever had focus.
+    let focused = null;
+    if (action !== 'focus_window' && typeof p.window === 'string' && p.window.trim()) {
+      if (hasElement(p)) throw new Error('Use focus_window first, then observe, then click_element: focusing a window clears the element ids.');
+      focused = (await this.#focusWindow({ window: p.window })).focused;
+      this.#forgetLook();
+    }
     this.#forgetLook();
     let result;
     try {
@@ -352,7 +360,7 @@ export class Computer {
     }
     this.onActivity(action);
     if (this.settleMs) await sleep(this.settleMs);
-    return result || { done: action };
+    return { ...(result || { done: action }), ...(focused ? { focused } : {}) };
   }
 
   // A cached look is only trusted for a moment and only until the next acting step.

@@ -829,6 +829,47 @@ test('web_search is a top-level local tool with aliases and friendly argument na
   assert.deepEqual(calls.at(-1).args, { query: 'still works' });
 });
 
+test('open is a top-level local tool with aliases and friendly argument names', async () => {
+  const calls = [];
+  const make = (name, inputSchema, reply) => ({
+    name,
+    description: `${name} tool`,
+    inputSchema,
+    handler: async (args, extra) => { calls.push({ name, args, extra }); return text(reply); },
+  });
+  const defs = [...fakeDefs(calls), make('open', { target: z.string(), app: z.string().optional() }, 'Opened https://www.youtube.com/ in Google Chrome.')];
+  const tk = createLocalToolkit({ defs, cwd: tmpdir() });
+  assert.ok(tk.names.includes('open'), 'open is offered directly');
+  const schema = tk.schemas.find((s) => s.function.name === 'open').function;
+  assert.deepEqual(schema.parameters.required, ['target']);
+  const ultron = tk.schemas.find((s) => s.function.name === 'ultron').function;
+  assert.equal(/\bopen\(/.test(ultron.description), false, 'open is not repeated inside the ultron wrapper');
+  for (const a of ['open', 'open_url', 'open_website', 'open_site', 'open_link', 'open_page', 'open_app', 'launch_app', 'start_app', 'launch', 'visit', 'goto', 'open_file', 'OPEN', 'mcp__ultron__open']) assert.equal(tk.knows(a), true, a);
+
+  const one = await tk.run('open', { target: 'youtube.com', app: 'chrome' }, {});
+  assert.equal(one.canonical, 'mcp__ultron__open');
+  assert.deepEqual(one.input, { target: 'youtube.com', app: 'chrome' });
+  assert.match(one.output, /^Opened/);
+  const alias = await tk.run('open_url', { url: 'youtube.com', browser: 'chrome' }, {});
+  assert.equal(alias.canonical, 'mcp__ultron__open');
+  assert.deepEqual(alias.input, { target: 'youtube.com', app: 'chrome' });
+  const bareApp = await tk.run('open_app', { app: 'notepad' }, {});
+  assert.deepEqual(bareApp.input, { target: 'notepad' });
+  const named = await tk.run('launch', { name: 'spotify' }, {});
+  assert.deepEqual(named.input, { target: 'spotify' });
+  const upper = await tk.run('OPEN', { url: 'youtube.com' }, {});
+  assert.deepEqual(upper.input, { target: 'youtube.com' });
+  assert.deepEqual(calls.at(-1).args, { target: 'youtube.com' });
+
+  const missing = await tk.run('open', {}, {});
+  assert.equal(missing.isError, true);
+  assert.match(missing.output, /^open got bad arguments \(target:/);
+
+  const b = await tk.run('browser', { action: 'open', target: 'example.com' }, {});
+  assert.equal(b.canonical, 'mcp__ultron__browser_open');
+  assert.deepEqual(b.input, { url: 'example.com' });
+});
+
 test('ultron: calls any other registry tool by name and validates its arguments', async () => {
   const calls = [];
   const tk = createLocalToolkit({ defs: fakeDefs(calls), cwd: tmpdir() });

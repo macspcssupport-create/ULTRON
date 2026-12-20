@@ -31,7 +31,7 @@ const TOOL_REGION = {
   remember: 'memory', forget: 'memory', recall: 'memory', save_skill: 'memory', forget_skill: 'memory', context_map: 'memory', open_dot: 'memory',
   watch_folder: 'schedule', list_watchers: 'schedule', stop_watcher: 'schedule', schedule_task: 'schedule', list_tasks: 'schedule', cancel_task: 'schedule',
   ask_sir: 'inbox', project_list: 'projects', project_open: 'projects', project_save: 'projects',
-  WebSearch: 'web', WebFetch: 'web',
+  WebSearch: 'web', WebFetch: 'web', open: 'web',
   Bash: 'code', PowerShell: 'code', bash: 'code', powershell: 'code', shell: 'code', computer: 'code', screenshot: 'web',
   Edit: 'code', Write: 'code', Read: 'code', edit: 'code', write: 'code', read: 'code', Glob: 'code', Grep: 'code', NotebookEdit: 'code',
   sandbox_start: 'code', sandbox_run: 'code', sandbox_stop: 'code',

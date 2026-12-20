@@ -305,6 +305,26 @@ test('an unchanged page reuses its read, and actions or DOM changes clear the ca
   assert.equal(shots, 2, 'a click invalidates the screenshot cache');
 }));
 
+const SLOW_PAGE = `<!doctype html><html><head><title>Slow app</title></head><body><div id="root"></div>
+<script>setTimeout(() => { document.getElementById('root').innerHTML = '<h1>Late video title</h1><button>Play</button>'; }, 600);</script></body></html>`;
+
+test('open waits for a script-built page to draw its content', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b, html) => {
+  const st = await b.open(html);
+  assert.equal(st.title, 'Slow app');
+  const page = await b.read({ mode: 'text', max: 500 });
+  assert.match(page.text, /Late video title/, 'the first read after open sees the words the script drew');
+  const snap = await b.read();
+  assert.match(snap.snapshot, /heading "Late video title"/);
+}, SLOW_PAGE));
+
+test('a page with no words still opens without waiting out the content limit', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b) => {
+  await b.ensure();
+  const t0 = Date.now();
+  const st = await b.open('about:blank');
+  assert.equal(st.open, true);
+  assert.ok(Date.now() - t0 < 2500, `about:blank opened in ${Date.now() - t0}ms`);
+}));
+
 test('a missing selector fails at once with a clear message', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b, html) => {
   await b.open(html);
   const t0 = Date.now();

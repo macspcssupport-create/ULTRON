@@ -2899,7 +2899,7 @@
         else if (state.data.mini !== true && mini.on) setMiniUi(false);
       }
       if (mini.on) syncMiniConfirm(); // a pending OK comes back after a reload in the strip
-      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.11, then 10.11.1 after a self-upgrade
+      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.12, then 10.12.1 after a self-upgrade
       applySettings(); // also renders the status line
       Promise.resolve(bootRun.closed).then(sizeWelcomeBrain); // it reads every chat: after the start-up screen
       renderChatList();

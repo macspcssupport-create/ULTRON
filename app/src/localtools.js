@@ -26,13 +26,13 @@ const NAV = new Set(['back', 'forward', 'reload', 'close']);
 
 // Names small models reach for out of habit, mapped to ours. The canonical names
 // are matched without regard to case below, so "Read" and "PowerShell" both work.
-const BUILTINS = new Set(['shell', 'read', 'write', 'edit', 'computer', 'browser', 'ultron']);
+const BUILTINS = new Set(['shell', 'read', 'write', 'edit', 'computer', 'browser', 'open', 'ultron']);
 const LIST_ALIASES = new Set(['ls', 'list', 'dir', 'list_dir', 'list_files', 'list_directory', 'list_folder', 'get_files']);
 const TOOL_ALIASES = {
   powershell: 'shell', bash: 'shell', cmd: 'shell', terminal: 'shell', run_command: 'shell', execute: 'shell',
   run: 'shell', exec: 'shell', execute_command: 'shell', run_shell: 'shell', shell_command: 'shell', shell_exec: 'shell', terminal_command: 'shell',
   run_powershell: 'shell', run_bash: 'shell', execute_shell: 'shell',
-  read_file: 'read', readfile: 'read', view_file: 'read', open_file: 'read', get_file: 'read', show_file: 'read', inspect_file: 'read', load_file: 'read', cat: 'read',
+  read_file: 'read', readfile: 'read', view_file: 'read', get_file: 'read', show_file: 'read', inspect_file: 'read', load_file: 'read', cat: 'read',
   ls: 'read', list: 'read', dir: 'read', list_dir: 'read', list_files: 'read', list_directory: 'read', list_folder: 'read', get_files: 'read',
   write_file: 'write', writefile: 'write', create_file: 'write', save_file: 'write', write_to_file: 'write', new_file: 'write',
   edit_file: 'edit', str_replace: 'edit', replace_in_file: 'edit', replace_text: 'edit', update_file: 'edit', modify_file: 'edit', patch_file: 'edit', change_file: 'edit',
@@ -40,10 +40,13 @@ const TOOL_ALIASES = {
   image_search: 'find_image', search_images: 'find_image', find_photo: 'find_image', show_image: 'find_image', find_picture: 'find_image',
   search_web: 'web_search', websearch: 'web_search', web_lookup: 'web_search', internet_search: 'web_search', online_search: 'web_search', search_internet: 'web_search',
   internet_lookup: 'web_search', google: 'web_search', google_search: 'web_search', look_up: 'web_search', lookup: 'web_search', find_online: 'web_search', search_online: 'web_search',
+  open_url: 'open', open_website: 'open', open_site: 'open', open_link: 'open', open_page: 'open', open_web: 'open', open_in_browser: 'open', open_browser: 'open',
+  open_app: 'open', launch_app: 'open', start_app: 'open', open_program: 'open', start_program: 'open', run_app: 'open', launch: 'open', visit: 'open', goto: 'open', browse_to: 'open',
+  open_file: 'open', open_path: 'open', open_folder: 'open',
 };
 const IMAGE_TOOLS = new Set(['generate_image', 'find_image']);
 // Top-level tools small models call directly, outside the ultron wrapper.
-const DIRECT_TOOLS = new Set([...IMAGE_TOOLS, 'web_search']);
+const DIRECT_TOOLS = new Set([...IMAGE_TOOLS, 'web_search', 'open']);
 
 // Strips the namespaces models wrap tool names in: mcp__ultron__, functions., tools.
 function stripToolPrefixes(name) {
@@ -324,14 +327,14 @@ function flatten(result, vision) {
 }
 
 function computerDescription(actions, vision) {
-  const base = "Take over this PC: its real screen, mouse and keyboard. Look first, then act.";
+  const base = "Take over this PC: its real screen, mouse and keyboard. Look first, then act. To open a website or app for sir, use open instead.";
   if (!actions.includes('observe')) {
-    return `${base} Take a screenshot first, then left_click with coordinate [x, y] from it (right_click and double_click too). key: ctrl+s, alt+tab, Return. type sends text to the focused window.`;
+    return `${base} Take a screenshot first, then left_click with coordinate [x, y] from it (right_click and double_click too). key: ctrl+s, alt+tab, Return. type sends text to the focused window; window {name} focuses that window first.`;
   }
   const look = vision
     ? 'observe (UI elements with ids), read_text (words on screen), screenshot (the picture), windows'
     : 'observe (UI elements with ids), read_text (words on screen), windows';
-  return `${base} Look: ${look}. Act: click_element {element}, click_text {text}, left_click with coordinate [x, y] (right_click, double_click too), type {text}, key {text: "ctrl+s"}, scroll, focus_window {window}. actions: several steps in order, one look at the end. look: "none" skips the look after acting.`;
+  return `${base} Look: ${look}. Act: click_element {element}, click_text {text}, left_click with coordinate [x, y] (right_click, double_click too), type {text}, key {text: "ctrl+s"}, scroll, focus_window {window}. type and key go to the focused window; window {name} focuses it first. actions: several steps in order, one look at the end. look: "none" skips the look after acting.`;
 }
 
 const fn = (name, description, properties, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -411,10 +414,10 @@ export function createLocalToolkit({
     schemas.push({ type: 'function', function: { name: 'computer', description: computerDescription(actions, vision), parameters: { type: 'object', properties: params.properties || {}, required: params.required || [] } } });
   }
   if (browserActions.length) {
-    schemas.push(fn('browser', 'Your own private web browser (sir can watch it). read gives the page with [ref=eN] marks; click, select and hover take ref or selector. select: value, label or index. wait: selector, text or ms.', {
+    schemas.push(fn('browser', "Ultron's OWN private browser (headless; not sir's browser and without their logins; sir only sees it in the Browser panel). read gives the page with [ref=eN] marks; click, select and hover take ref or selector. select: value, label or index. wait: selector, text or ms. Always read before click or type.", {
       action: { type: 'string', enum: browserActions },
       url: str(), ref: str('like e12, from read'), selector: str(), text: str(), keys: str('like Enter or Control+A'), dy: { type: 'number', description: 'scroll pixels, 600 is about a screen' }, expression: str('JavaScript, for eval'), submit: bool('press Enter after typing'), clear: bool('clear the field first'),
-      value: str('select: option value'), label: str('select: visible option text'), index: { type: 'number', description: 'select: option number from 0' }, ms: { type: 'number', description: 'wait: milliseconds' }, timeout: { type: 'number', description: 'wait: max milliseconds' },
+      value: str('select: option value'), label: str('select: visible option text'), index: { type: 'number', description: 'select: option number from 0' }, x: { type: 'number', description: 'click: x from a screenshot' }, y: { type: 'number', description: 'click: y from a screenshot' }, double: bool('click twice'), right: bool('right click'), ms: { type: 'number', description: 'wait: milliseconds' }, timeout: { type: 'number', description: 'wait: max milliseconds' },
     }, ['action']));
   }
   if (byName.has('generate_image')) {
@@ -432,6 +435,12 @@ export function createLocalToolkit({
     schemas.push(fn('web_search', 'Search the web for quick facts, news, docs, prices or anything current. Returns top results with title, link and snippet. Use this before opening the browser.', {
       query: str('what to search for'),
     }, ['query']));
+  }
+  if (byName.has('open')) {
+    schemas.push(fn('open', "Open a website, app or file on sir's REAL PC (in front of them, not your private browser): target is a URL or site name like 'youtube.com', an app like 'notepad', or a file path. app: browser or program to use, like 'chrome' or 'edge' (default: the default browser). Use for 'open YouTube', 'open Chrome', 'open Discord', 'open Notepad'.", {
+      target: str('URL, site name, app or file path'),
+      app: str('optional browser or program, like chrome or edge'),
+    }, ['target']));
   }
   if (otherDefs.length) {
     schemas.push(fn('ultron', `Ultron's own tools. Call one by name with its args: ${ultronList()}.`, { tool: str(), args: { type: 'object' } }, ['tool']));
@@ -632,7 +641,7 @@ export function createLocalToolkit({
     for (const k of Object.keys(def.inputSchema || {})) if (args[k] !== undefined && args[k] !== null) wanted[k] = args[k];
     // Small models use common synonyms for a few browser fields.
     if (action === 'open' && wanted.url === undefined) {
-      const alt = pick(args, 'href', 'link', 'address');
+      const alt = pick(args, 'href', 'link', 'address', 'target', 'site', 'website', 'webpage', 'page');
       if (alt !== undefined && 'url' in (def.inputSchema || {})) wanted.url = alt;
     }
     if (action === 'click' && wanted.ref === undefined && 'ref' in (def.inputSchema || {})) {
@@ -699,6 +708,7 @@ export function createLocalToolkit({
     const listAlias = LIST_ALIASES.has(lower);
     if (TOOL_ALIASES[lower]) n = TOOL_ALIASES[lower];
     else if (BUILTINS.has(lower)) n = lower;
+    else if (byLower.has(lower)) n = byLower.get(lower).name; // direct tools in any case
     switch (n) {
       case 'shell': {
         const rawCommand = pick(args, 'command', 'cmd', 'command_line', 'commandLine', 'script', 'code');
@@ -772,6 +782,18 @@ export function createLocalToolkit({
       case 'browser':
         if (!browserActions.length) break;
         return browserCall(args);
+      case 'open': {
+        const def = findDef(n);
+        if (!def) break;
+        let target = pick(args, 'target', 'url', 'uri', 'link', 'href', 'site', 'website', 'webpage', 'page', 'address', 'path', 'file', 'folder', 'what', 'query', 'q', 'text');
+        let app = pick(args, 'app', 'browser', 'program', 'application', 'with', 'using', 'in');
+        if (target === undefined) {
+          target = pick(args, 'name', 'app_name', 'appName', 'program_name', 'programName', 'title') ?? app;
+          if (target === app) app = undefined; // {app: "chrome"} means open Chrome itself
+        }
+        const wanted = { target, ...(app !== undefined && String(app).trim() !== '' ? { app } : {}) };
+        return registryCall(def, wanted);
+      }
       case 'web_search': {
         const def = findDef(n);
         if (!def) break;

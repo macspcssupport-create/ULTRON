@@ -1,6 +1,6 @@
 {
   "name": "ultron",
-  "version": "10.11.0",
+  "version": "10.12.0",
   "description": "ULTRON - a personal AI assistant for your PC, powered by Claude",
   "main": "server.js",
   "scripts": {

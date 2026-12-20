@@ -14,6 +14,7 @@ import { VERSION } from './version.js';
 import { localDate } from './usage.js';
 import { generateImage, findImage } from './images.js';
 import { searchWeb } from './websearch.js';
+import { openTarget } from './opener.js';
 
 // How much of each kind of output the model sees (characters).
 const OPEN_PREVIEW = 800;
@@ -136,6 +137,7 @@ export function ultronToolDefs(deps) {
     ...(deps.browser ? browserToolDefs(deps) : []),
     ...imageToolDefs(deps),
     ...webSearchToolDefs(deps),
+    ...openToolDefs(deps),
     ...computerToolDefs(deps),
     ...sandboxToolDefs(deps),
   ]);
@@ -571,7 +573,7 @@ const READ_TEXT_CAP = 4000;
 const NAME_CAP = 80;
 const TEXT_VIEW_ELEMENTS = 40;
 
-const COMPUTER_HELP = "Sir's real screen, mouse and keyboard, when no command or file route does the job. Text first: observe lists the front window's controls by id (click_element, or any click with element); read_text reads the words on screen (click_text). screenshot only when the picture matters; coordinate clicks use your latest one; zoom region [x1,y1,x2,y2] for small text. key: ctrl+s, alt+tab, Return, cmd. windows lists apps; focus_window {window} switches. actions: up to 12 steps, each like one call, run in order with one look at the end. look after acting: auto (default: a picture only if the screen changed), none, text, image. Emergency-stop error (mouse in the top-left corner): stop and ask sir.";
+const COMPUTER_HELP = "Sir's real screen, mouse and keyboard, when no command or file route fits. Text first: observe lists the front window's controls by id (click_element or element); read_text reads the words on screen (click_text). screenshot only when the picture matters; clicks use your latest one; zoom region [x1,y1,x2,y2] for small text. key: ctrl+s, alt+tab, Return, cmd. windows lists apps; focus_window {window} switches; window {name} on type, key or click focuses it first. actions: up to 12 steps, each like one call, in order, one look at the end. look after acting: auto (default: a picture only if the screen changed), none, text, image. Emergency stop (mouse in the top-left corner): stop and ask sir.";
 
 // computer.lastShown is the thumbnail of the screen the model last saw. It only counts
 // for the same chat, the same kind of look (image or text) and the same image size,
@@ -815,6 +817,30 @@ export function webSearchToolDefs(deps = {}) {
   ];
 }
 
+// Open a website, app or file on sir's real desktop (in front of them, not in
+// Ultron's private browser).
+export function openToolDefs(deps = {}) {
+  const cwd = deps.workDir || deps.cwd;
+  const open = deps.openFn || ((args) => openTarget({ ...args, ...(cwd ? { cwd } : {}) }));
+  return [
+    tool(
+      'open',
+      "Open a website, app or file for sir on their real PC: a URL or site name in the default browser or a chosen one (app: chrome, edge), an app name (notepad), or a file/folder path. Use for 'open YouTube', 'open Chrome', 'open Discord', 'open Notepad'. Not your private browser.",
+      { target: z.string(), app: z.string().optional() },
+      async (a) => {
+        const target = String(a?.target ?? '').trim();
+        if (!target) return fail('Give a website, app or file to open.');
+        try {
+          const r = await open({ target, ...(a?.app ? { app: String(a.app) } : {}) });
+          return ok(`Opened ${r?.target || target}${r?.where ? ` in ${r.where}` : ''}.`);
+        } catch (e) {
+          return fail(`Could not open ${target}: ${e?.message || e}`);
+        }
+      },
+    ),
+  ];
+}
+
 // Pictures: generate a new image or find a real photo, save it on this PC, show it in
 // the chat as an image block, and open the saved file in the browser panel.
 export function imageToolDefs(deps = {}) {
@@ -905,7 +931,7 @@ export function computerToolDefs(deps) {
         screen: z.enum(['primary', 'all']).optional(),
         element: z.number().optional(),
         region: z.array(z.number()).length(4).optional(),
-        window: z.string().optional(),
+        window: z.string().optional().describe('window to focus first on type, key or click; with focus_window: the window to switch to'),
         all: z.boolean().optional(),
         look: z.enum(LOOKS).optional(),
       },

@@ -1,20 +1,20 @@
 # ULTRON
 
 > [!TIP]
-> **Want to use ULTRON? [Download ULTRON-v10.11-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.11.0/ULTRON-v10.11-github.zip) (one click).**
+> **Want to use ULTRON? [Download ULTRON-v10.12-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.12.0/ULTRON-v10.12-github.zip) (one click).**
 >
-> This link downloads the ready-to-use ZIP at once; you do not need a GitHub account. You can also open [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) and click `ULTRON-v10.11-github.zip` under **Assets**. The files listed above this text are the source code; you do not need to download them one by one.
+> This link downloads the ready-to-use ZIP at once; you do not need a GitHub account. You can also open [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) and click `ULTRON-v10.12-github.zip` under **Assets**. The files listed above this text are the source code; you do not need to download them one by one.
 
 ULTRON is a personal AI assistant that runs on your own Windows PC. It has its own window, memory and tools, and it is powered by Claude through the Claude Agent SDK. You can talk to it, give it files or a task, and let it work with your files, the shell, the web, Ultron's own browser, and your mouse, keyboard and screen.
 
-This repository is the clean public copy of **v10.11.0**. It contains no chat history, settings, API keys, cookies or personal files. The first run starts with an empty data folder.
+This repository is the clean public copy of **v10.12.0**. It contains no chat history, settings, API keys, cookies or personal files. The first run starts with an empty data folder.
 
 > ULTRON can run commands and change files on your PC. Read [Safety](#safety) and [Data, privacy and uninstall](#data-privacy-and-uninstall) before you use it.
 
 ## Features
 
 - **Chat and two brains:** talk to Claude (Auto picks Haiku, Sonnet or Opus by the job; or pin a model), or use a free local model through [Ollama](https://ollama.com). When you pick **Local (Ollama)** in the Brain menu, ULTRON first scans this PC and shows the model recommended for it. You can install that model with one click, pick a model, and then switch. The local brain can take over your mouse, keyboard and screen too when **Let the local brain use tools** is on (the default). Voice input, spoken replies and a wake word are built in.
-- **Tools on your PC:** read, write and edit files; run PowerShell, Bash and Python; use Ultron's own private Edge browser; control the real mouse, keyboard and screen; use Windows Sandbox for risky jobs. The free local (Ollama) brain can take over the mouse, keyboard and screen in the same way when its tools are on (the default).
+- **Tools on your PC:** read, write and edit files; run PowerShell, Bash and Python; use Ultron's own private Edge browser; open websites in your own browser (default, Chrome, Edge and more) and open apps or files with the `open` tool; control the real mouse, keyboard and screen; use Windows Sandbox for risky jobs. The free local (Ollama) brain can take over the mouse, keyboard and screen in the same way when its tools are on (the default).
 - **Minimize strip:** click the minimize-to-strip button in the top bar or press `Ctrl+M`. The ULTRON window becomes a small obsidian slip stuck to the top edge of the screen: 56px tall, flat on top, smooth rounded lower corners, no frame and no white outlines. Type a request in the strip (or use its mic). It looks at your screen only when the request needs it: screen questions and actions on your PC (like "what is on my screen?", "click the blue button", "where is the download button?") get a fresh screenshot, while writing, plain questions, chat-only requests, and opening an app or web address do not. The strip says when it is looking. When the reply is ready it drops down as a readable sheet with formatted text and code; click the small chevron in the strip (points up) to put the answer away, and click it again (points down) to bring it back without sending anything. **Allow** / **Deny** buttons appear in the strip when a command that cannot be undone needs your OK. Press `Ctrl+M` or the restore button to bring back the full window. The minimize strip needs Windows; on macOS and Linux the strip button says so and the window stays open.
 - **Memory and search:** long-term memory, learned skills, a Mind map of chats and notes, full-text search inside past messages, and "Fresh start" for long chats.
 - **Pictures and video:** make pictures or find photos, keep them in a Pictures tab with favorites and search, and edit video with ffmpeg.
@@ -40,10 +40,10 @@ Follow these steps in order. Steps 1 to 4 take about 5 to 10 minutes. Step 5 is 
 
 ### Step 1: Unzip the folder
 
-1. Download the ready-to-use ZIP with one click: [ULTRON-v10.11-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.11.0/ULTRON-v10.11-github.zip). It is also on the [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) page under **Assets**.
-2. Right-click the downloaded `ULTRON-v10.11-github.zip` file and click **Extract All…**.
-3. Pick a folder that can stay in place, for example `Documents`, and click **Extract**. The ZIP holds one folder, `ULTRON-v10.11-github`.
-4. Open the `ULTRON-v10.11-github` folder (the one that holds `INSTALL ULTRON.bat`) and check that it holds `INSTALL ULTRON.bat`, `START ULTRON.bat` and the `app` folder. Do not start ULTRON from inside the ZIP.
+1. Download the ready-to-use ZIP with one click: [ULTRON-v10.12-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.12.0/ULTRON-v10.12-github.zip). It is also on the [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) page under **Assets**.
+2. Right-click the downloaded `ULTRON-v10.12-github.zip` file and click **Extract All…**.
+3. Pick a folder that can stay in place, for example `Documents`, and click **Extract**. The ZIP holds one folder, `ULTRON-v10.12-github`.
+4. Open the `ULTRON-v10.12-github` folder (the one that holds `INSTALL ULTRON.bat`) and check that it holds `INSTALL ULTRON.bat`, `START ULTRON.bat` and the `app` folder. Do not start ULTRON from inside the ZIP.
 
 Keep the folder where it is after setup: the **ULTRON** shortcuts point to it. If you move the folder later, run `INSTALL ULTRON.bat` again.
 

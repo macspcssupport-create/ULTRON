@@ -1,0 +1,336 @@
+// Open websites, apps and files on sir's real desktop (not Ultron's private browser).
+// One small tool the brains can trust: "open YouTube", "open Chrome", "open Discord".
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { win32, posix, join, resolve } from 'node:path';
+
+// Bare names people say for well-known sites ("open youtube").
+const SITE_ALIASES = {
+  youtube: 'https://www.youtube.com/',
+  google: 'https://www.google.com/',
+  gmail: 'https://mail.google.com/',
+  reddit: 'https://www.reddit.com/',
+  github: 'https://github.com/',
+  twitch: 'https://www.twitch.tv/',
+  netflix: 'https://www.netflix.com/',
+  instagram: 'https://www.instagram.com/',
+  facebook: 'https://www.facebook.com/',
+  amazon: 'https://www.amazon.com/',
+  twitter: 'https://x.com/',
+  x: 'https://x.com/',
+  whatsapp: 'https://web.whatsapp.com/',
+  chatgpt: 'https://chatgpt.com/',
+  claude: 'https://claude.ai/',
+  linkedin: 'https://www.linkedin.com/',
+  tiktok: 'https://www.tiktok.com/',
+  maps: 'https://www.google.com/maps/',
+  translate: 'https://translate.google.com/',
+  wikipedia: 'https://www.wikipedia.org/',
+};
+
+// App links that only start an installed app or open a system page. Everything
+// else (javascript:, file:, ms-msdt: ...) is refused.
+const APP_SCHEMES = new Set(['spotify:', 'steam:', 'ms-settings:', 'mailto:', 'tel:', 'msteams:']);
+
+// Downloaded programs and scripts are not opened by a link or file path; the user
+// can start those themselves, or ask Ultron by app name after checking them.
+const PROGRAM_FILE = /\.(exe|bat|cmd|com|msi|msp|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|scr|pif|hta|reg|cpl|dll|lnk|url|inf|scf|appref-ms)$/i;
+// File names that look like domains ("notes.txt") are files, not websites.
+const FILE_EXT = /\.(txt|pdf|docx?|xlsx?|pptx?|csv|json|xml|md|py|js|ts|html?|css|png|jpe?g|gif|webp|svg|mp3|mp4|mov|avi|mkv|zip|rar|7z|tar|gz|log|ini|bat|cmd|exe|lnk|url|inf|scf|ps1)$/i;
+// Names of apps the shell may start, and characters a safe app link may hold.
+const SAFE_APP = /^[A-Za-z0-9][A-Za-z0-9 ._+()\-]{0,80}$/;
+const SAFE_LINK = /^[A-Za-z0-9._~:/?#\[\]@!$'()*+,;=-]+$/;
+
+const BROWSERS = [
+  {
+    id: 'chrome', label: 'Google Chrome', names: ['chrome', 'google chrome', 'google-chrome'],
+    win: [['ProgramFiles', 'Google', 'Chrome', 'Application', 'chrome.exe'], ['ProgramFiles(x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'], ['LOCALAPPDATA', 'Google', 'Chrome', 'Application', 'chrome.exe']],
+    mac: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
+    linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium', 'google-chrome'],
+  },
+  {
+    id: 'edge', label: 'Microsoft Edge', names: ['edge', 'msedge', 'microsoft edge'],
+    win: [['ProgramFiles(x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'], ['ProgramFiles', 'Microsoft', 'Edge', 'Application', 'msedge.exe'], ['LOCALAPPDATA', 'Microsoft', 'Edge', 'Application', 'msedge.exe']],
+    mac: ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+    linux: ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable', 'microsoft-edge'],
+  },
+  {
+    id: 'brave', label: 'Brave', names: ['brave', 'brave browser'],
+    win: [['ProgramFiles', 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'], ['ProgramFiles(x86)', 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'], ['LOCALAPPDATA', 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe']],
+    mac: ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'],
+    linux: ['/usr/bin/brave-browser', '/usr/bin/brave', 'brave-browser'],
+  },
+  {
+    id: 'firefox', label: 'Firefox', names: ['firefox', 'mozilla firefox'],
+    win: [['ProgramFiles', 'Mozilla Firefox', 'firefox.exe'], ['ProgramFiles(x86)', 'Mozilla Firefox', 'firefox.exe']],
+    mac: ['/Applications/Firefox.app/Contents/MacOS/firefox'],
+    linux: ['/usr/bin/firefox', 'firefox'],
+  },
+  {
+    id: 'opera', label: 'Opera', names: ['opera'],
+    win: [['LOCALAPPDATA', 'Programs', 'Opera', 'opera.exe'], ['ProgramFiles', 'Opera', 'opera.exe']],
+    mac: ['/Applications/Opera.app/Contents/MacOS/Opera'],
+    linux: ['/usr/bin/opera', 'opera'],
+  },
+  {
+    id: 'vivaldi', label: 'Vivaldi', names: ['vivaldi'],
+    win: [['LOCALAPPDATA', 'Vivaldi', 'Application', 'vivaldi.exe'], ['ProgramFiles', 'Vivaldi', 'Application', 'vivaldi.exe']],
+    mac: ['/Applications/Vivaldi.app/Contents/MacOS/Vivaldi'],
+    linux: ['/usr/bin/vivaldi', '/usr/bin/vivaldi-stable', 'vivaldi'],
+  },
+];
+const DEFAULT_NAMES = new Set(['', 'default', 'browser', 'default browser', 'web browser', 'my browser']);
+
+// Candidate paths or command names for a browser on this system.
+function browserCandidates(b, platform, env) {
+  if (platform === 'win32') {
+    return (b.win || []).map((parts) => {
+      const root = env[parts[0]];
+      return root ? win32.join(root, ...parts.slice(1)) : '';
+    }).filter(Boolean);
+  }
+  if (platform === 'darwin') return b.mac || [];
+  return b.linux || [];
+}
+
+// The browser program to start, or null when this PC doesn't have it.
+export function findBrowser(name, { platform = process.platform, env = process.env, exists = existsSync } = {}) {
+  const want = String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (DEFAULT_NAMES.has(want)) return { id: 'default', label: 'the default browser', exe: null, kind: 'default' };
+  const b = BROWSERS.find((x) => x.names.includes(want) || x.id === want);
+  if (!b) return null;
+  const found = browserCandidates(b, platform, env).find((p) => exists(p));
+  // On Linux a bare command name is left to PATH.
+  const exe = found || (platform === 'linux' ? browserCandidates(b, platform, env).find((p) => !p.includes('/')) : null) || null;
+  if (!exe) return null;
+  return { id: b.id, label: b.label, exe, kind: 'browser' };
+}
+
+export function availableBrowsers({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
+  return BROWSERS.map((b) => findBrowser(b.id, { platform, env, exists })).filter(Boolean);
+}
+
+// A web address from what somebody typed: "youtube", "youtube.com", "https://..." .
+// Returns null for files, apps and unsafe schemes. Only http and https come back.
+export function toWebUrl(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s || s.length > 2000) return null;
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      return new URL(s).href;
+    } catch {
+      return null;
+    }
+  }
+  const bare = s.toLowerCase().replace(/^www\./, '').replace(/\/+$/, '');
+  if (Object.hasOwn(SITE_ALIASES, bare)) return SITE_ALIASES[bare];
+  // Another scheme (file:, javascript:, C:\...) is not a web address; host:port is.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^(localhost|127\.0\.0\.1|\[::1\]):\d+/i.test(s)) return null;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i.test(s)) return `http://${s}`;
+  if (FILE_EXT.test(s)) return null;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#].*)?$/i.test(s) && !/\s/.test(s)) {
+    try {
+      return new URL(`https://${s}`).href;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const cleanTarget = (raw) => String(raw ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+const safeExists = (exists, path) => {
+  try {
+    return Boolean(exists(path));
+  } catch {
+    return false;
+  }
+};
+
+// Starts a program without waiting for the app to close. A missing program comes back
+// as an error; a program that keeps running is left alone.
+function launch(spawnFn, cmd, args, { check = 'spawn', timeoutMs = 1500 } = {}) {
+  return new Promise((done, bad) => {
+    let child;
+    try {
+      child = spawnFn(cmd, args, { detached: true, stdio: check === 'exit' ? ['ignore', 'ignore', 'pipe'] : 'ignore', windowsHide: true });
+    } catch (e) {
+      bad(e);
+      return;
+    }
+    let over = false;
+    let errText = '';
+    let timer = null;
+    const finish = (err) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      try { child?.unref?.(); } catch { /* already gone */ }
+      if (err) bad(err);
+      else done();
+    };
+    try { child?.stderr?.on?.('data', (d) => { errText = `${errText}${d}`.slice(-600); }); } catch { /* no stderr pipe */ }
+    child?.on?.('error', (e) => finish(new Error(`Could not start ${cmd}: ${e.message}`)));
+    if (check === 'exit') {
+      child?.on?.('exit', (code) => {
+        if (code === 0 || code === null) finish();
+        else {
+          const why = errText.replace(/\s+/g, ' ').trim().slice(0, 200);
+          finish(new Error(why || `the system refused it (exit ${code})`));
+        }
+      });
+    } else {
+      child?.on?.('spawn', () => finish());
+    }
+    timer = setTimeout(() => finish(), timeoutMs);
+    timer.unref?.();
+  });
+}
+
+function startDefault(spawnFn, target, platform) {
+  if (platform === 'win32') return launch(spawnFn, 'explorer.exe', [target]);
+  if (platform === 'darwin') return launch(spawnFn, 'open', [target]);
+  return launch(spawnFn, 'xdg-open', [target]);
+}
+
+function startApp(spawnFn, app, platform) {
+  if (!SAFE_APP.test(app)) return Promise.reject(new Error(`"${app}" is not a safe app name.`));
+  if (platform === 'win32') return launch(spawnFn, 'cmd.exe', ['/c', 'start', '', app], { check: 'exit' });
+  if (platform === 'darwin') return launch(spawnFn, 'open', ['-a', app], { check: 'exit' });
+  return launch(spawnFn, app, []);
+}
+
+// Open a file with a named program. No shell is used, so "&" in a file name is safe.
+// Did a short system command succeed (exit 0)? Used to check that an app exists.
+async function exitsOk(spawnFn, cmd, args) {
+  try {
+    await launch(spawnFn, cmd, args, { check: 'exit', timeoutMs: 3000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Windows starts a bare app name through PATH (where.exe) or the App Paths registry
+// (the same list Win+R uses). Anything else would show a "cannot find" box, so check first.
+async function hasWindowsApp(spawnFn, name) {
+  if (await exitsOk(spawnFn, 'where.exe', [name])) return true;
+  const exe = /\.exe$/i.test(name) ? name : `${name}.exe`;
+  const key = 'Microsoft\\Windows\\CurrentVersion\\App Paths';
+  for (const root of [`HKCU\\SOFTWARE\\${key}`, `HKLM\\SOFTWARE\\${key}`, `HKLM\\SOFTWARE\\WOW6432Node\\${key}`]) {
+    if (await exitsOk(spawnFn, 'reg.exe', ['query', `${root}\\${exe}`, '/ve'])) return true;
+  }
+  return false;
+}
+
+function startWithProgram(spawnFn, app, file, platform) {
+  if (!SAFE_APP.test(app)) return Promise.reject(new Error(`"${app}" is not a safe app name.`));
+  if (platform === 'darwin') return launch(spawnFn, 'open', ['-a', app, file], { check: 'exit' });
+  return launch(spawnFn, app, [file]);
+}
+
+// An app link such as spotify: or ms-settings:display.
+function startLink(spawnFn, link, platform) {
+  if (platform === 'win32') return launch(spawnFn, 'cmd.exe', ['/c', 'start', '', link], { check: 'exit' });
+  if (platform === 'darwin') return launch(spawnFn, 'open', [link]);
+  return launch(spawnFn, 'xdg-open', [link]);
+}
+
+// Open a website, an app or a file in front of sir. Returns what was opened and where.
+export async function openTarget({
+  target,
+  app,
+  platform = process.platform,
+  env = process.env,
+  cwd = process.cwd(),
+  home = homedir(),
+  exists = existsSync,
+  spawnFn = spawn,
+  waitMs = 1500,
+} = {}) {
+  const raw = cleanTarget(target);
+  if (!raw) throw new Error('Give a website, app or file to open.');
+  if (raw.length > 2000) throw new Error('That is too long to open.');
+  const appName = app === undefined || app === null ? '' : String(app).trim();
+
+  // App links (spotify:, ms-settings: ...), checked against a short allowlist.
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(raw);
+  const isPath = /^[a-z]:[\\/]/i.test(raw);
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(raw);
+  if (scheme && !/^https?$/i.test(scheme[1]) && !isPath && !isLocal) {
+    const proto = `${scheme[1].toLowerCase()}:`;
+    if (!APP_SCHEMES.has(proto)) throw new Error(`can't launch "${raw}": that kind of link is not safe to open.`);
+    if (!SAFE_LINK.test(raw)) throw new Error(`can't launch "${raw}": it has characters that are not safe in a link.`);
+    await startLink(spawnFn, raw, platform);
+    const label = platform === 'win32' ? 'Windows' : platform === 'darwin' ? 'macOS' : 'the system';
+    return { kind: 'link', target: raw, where: label };
+  }
+
+  // A file or folder on this PC. Paths are checked before web addresses, so an
+  // existing "report.pdf" is a file, not a website.
+  const pathLike = isPath || raw.startsWith('/') || raw.startsWith('\\\\') || raw.startsWith('./') || raw.startsWith('../') || raw === '.' || raw === '..' || raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\');
+  const expanded = raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\') ? join(home, raw.slice(1)) : raw;
+  const file = pathLike || !toWebUrl(raw) ? resolve(cwd, expanded) : '';
+  const onDisk = file ? safeExists(exists, file) : false;
+  // A path or a file name that is not there gets a clear error, not an app launch.
+  if (file && !onDisk && (pathLike || FILE_EXT.test(raw))) throw new Error(`couldn't find a file at ${file}.`);
+  if (onDisk) {
+    if (PROGRAM_FILE.test(file)) throw new Error(`"${raw}" is a program or script file. Ask sir before running it, or give the app name (like notepad).`);
+    if (appName && !DEFAULT_NAMES.has(appName.toLowerCase())) {
+      const chosen = findBrowser(appName, { platform, env, exists });
+      if (chosen && chosen.kind === 'browser') {
+        await launch(spawnFn, chosen.exe, [file]);
+        return { kind: 'file', target: file, where: chosen.label };
+      }
+      if (!chosen) {
+        // Open the file with a named program (notepad, mspaint ...).
+        await startWithProgram(spawnFn, appName, file, platform);
+        return { kind: 'file', target: file, where: appName };
+      }
+    }
+    await startDefault(spawnFn, file, platform);
+    return { kind: 'file', target: file, where: platform === 'win32' ? 'its default app' : 'the default app' };
+  }
+
+  const url = toWebUrl(raw);
+  if (url) {
+    const chosen = appName ? findBrowser(appName, { platform, env, exists }) : { id: 'default', label: 'the default browser', exe: null, kind: 'default' };
+    if (!chosen) {
+      const have = availableBrowsers({ platform, env, exists }).map((b) => b.label);
+      throw new Error(`no browser called "${appName}" on this PC.${have.length ? ` Browsers found: ${have.join(', ')}.` : ''}`);
+    }
+    if (chosen.kind === 'default') {
+      await startDefault(spawnFn, url, platform);
+      return { kind: 'url', target: url, where: chosen.label };
+    }
+    await launch(spawnFn, chosen.exe, [url]);
+    return { kind: 'url', target: url, where: chosen.label };
+  }
+
+  // An app by name: "notepad", "chrome", "spotify".
+  const wantedApp = appName && !DEFAULT_NAMES.has(appName.toLowerCase()) ? appName : '';
+  const browser = findBrowser(raw, { platform, env, exists });
+  if (browser) {
+    if (browser.kind === 'default') {
+      throw new Error('give the browser name, like chrome or edge.');
+    }
+    if (wantedApp && wantedApp.toLowerCase() !== raw.toLowerCase()) {
+      throw new Error(`"${raw}" is an app name, so app "${appName}" was not used. To open a website or file in ${appName}, put the address or file in target, or open ${appName} by itself.`);
+    }
+    await launch(spawnFn, browser.exe, []);
+    return { kind: 'app', target: raw, where: browser.label };
+  }
+  if (!SAFE_APP.test(raw)) {
+    throw new Error(`"${raw}" is not a web address, an app name, or a file on this PC.`);
+  }
+  if (wantedApp && wantedApp.toLowerCase() !== raw.toLowerCase()) {
+    throw new Error(`"${raw}" is an app name, so app "${appName}" was not used. To open a website or file in ${appName}, put the address or file in target.`);
+  }
+  if (platform === 'win32' && !(await hasWindowsApp(spawnFn, raw))) {
+    throw new Error(`couldn't find an app called "${raw}" on this PC.`);
+  }
+  await startApp(spawnFn, raw, platform);
+  const label = platform === 'win32' ? 'Windows' : platform === 'darwin' ? 'macOS' : 'the system';
+  return { kind: 'app', target: raw, where: label };
+}

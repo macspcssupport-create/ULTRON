@@ -467,6 +467,32 @@ test('web_search reports a clear error when every engine fails', async () => {
   assert.match(text(r), /^Web search failed: Could not find web results for "unicorn tractor"/);
 });
 
+test('open opens a site or app with the tool and reports the result', async () => {
+  const seen = [];
+  const deps = {
+    paths: {}, memory: {},
+    openFn: async (a) => {
+      seen.push(a);
+      if (a.target === 'bad') throw new Error('no browser called "bad".');
+      return { target: 'https://www.youtube.com/', where: 'Google Chrome' };
+    },
+  };
+  const defs = Object.fromEntries(ultronToolDefs(deps).map((t) => [t.name, t]));
+  assert.ok(defs.open, 'the tool is listed');
+  assert.match(defs.open.description, /real PC/);
+  const r = await defs.open.handler({ target: 'youtube.com', app: 'chrome' }, {});
+  assert.equal(r.isError, undefined);
+  assert.match(text(r), /^Opened https:\/\/www\.youtube\.com\/ in Google Chrome\.$/);
+  assert.deepEqual(seen[0], { target: 'youtube.com', app: 'chrome' });
+  const blank = await defs.open.handler({ target: '  ' }, {});
+  assert.equal(blank.isError, true);
+  assert.match(text(blank), /Give a website, app or file to open/);
+  const bad = await defs.open.handler({ target: 'bad' }, {});
+  assert.equal(bad.isError, true);
+  assert.match(text(bad), /^Could not open bad: no browser called "bad"\.$/);
+  assert.equal(seen.length, 2);
+});
+
 test('every tool description is short: they ride along with every request', () => {
   const deps = { paths: {}, memory: {}, chats: {}, costInfo: () => ({}), projects: {}, watchers: {}, skills: {}, scheduler: {}, browser: {}, computer: new FakeComputer(), sandboxInfo: { available: false } };
   const defs = ultronToolDefs(deps);

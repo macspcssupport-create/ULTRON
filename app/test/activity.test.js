@@ -18,6 +18,7 @@ test('summaries read naturally', () => {
   assert.equal(describeTool('WebFetch', { url: 'https://example.com/a' }), 'Opened https://example.com/a');
   assert.equal(describeTool('WebSearch', { query: 'CPI release time' }), 'Searched the web: CPI release time');
   assert.equal(describeTool('mcp__ultron__browser_open', { url: 'http://localhost:5173' }), 'Opened http://localhost:5173');
+  assert.equal(describeTool('mcp__ultron__open', { target: 'youtube.com', app: 'chrome' }), 'Opened youtube.com in chrome');
   assert.equal(describeTool('mcp__ultron__computer', { action: 'left_click', coordinate: [10, 20] }), 'Mouse/keyboard: left click');
   assert.equal(describeTool('mcp__ultron__schedule_task', { title: 'Morning brief' }), 'Scheduled: Morning brief');
   assert.equal(describeTool('mcp__ultron__watch_folder', { folder: 'C:\\Downloads' }), 'Watching C:\\Downloads');

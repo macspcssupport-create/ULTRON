@@ -262,12 +262,25 @@ const INTENT_WORDS = new Set(['price', 'cost', 'msrp', 'buy', 'review', 'reviews
 // "price of the X in USA" -> "x price", "latest news on Y" -> "y news". Empty when the
 // query is already short enough or nothing would change.
 export function compactQuery(query) {
-  const terms = queryTerms(query).filter((t) => !/^\d+$/.test(t));
+  const raw = String(query ?? '').replace(/\s+/g, ' ').trim();
+  const norm = raw.toLowerCase();
+  // Search operators (site:, inurl:) and quoted phrases are deliberate: keep them exactly.
+  if (/(?:^|\s)(?:site|inurl|intitle|allintitle|allinurl|filetype|ext|related|cache):|"/i.test(raw)) return '';
+  // Version numbers (3.13) and values ($1000) carry the point of a query; bare years do not.
+  const version = (raw.match(/\b\d+(?:\.\d+)+\b/) || [''])[0];
+  const value = ((raw.match(/\$\s*\d[\d,]*(?:\.\d+)?/) || [])[0] || '').replace(/[\s$,]/g, '');
+  const bare = (raw.match(/\b\d{2,}\b/g) || []).find((n) => !/^(?:19|20)\d{2}$/.test(n)) || '';
+  const number = value || bare;
+  const terms = queryTerms(raw).filter((t) => !/^\d+$/.test(t));
   if (terms.length < 2) return '';
-  const norm = String(query ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   const intent = terms.filter((t) => INTENT_WORDS.has(t)).slice(0, 1);
   const primary = terms.filter((t) => !INTENT_WORDS.has(t) && !FILLER_WORDS.has(t));
-  let words = [...primary.slice(0, 2), ...intent];
+  let words;
+  if (version && primary.length) words = [primary[0], version, ...intent];
+  else {
+    words = [...primary.slice(0, 2), ...intent];
+    if (number && !words.includes(number)) words.push(number);
+  }
   if (words.join(' ').toLowerCase() === norm) words = primary.slice(0, 3);
   if (words.length < 2) return '';
   const out = words.join(' ');
@@ -286,9 +299,12 @@ export function rankResults(results, query) {
     const snippet = String(r.snippet || '').toLowerCase();
     let score = 0;
     for (const t of terms) {
-      if (termIn(title, t)) score += 3;
-      if (termIn(url, t)) score += 2;
-      if (termIn(snippet, t)) score += 1;
+      // Filler words (best, top, latest) say little about the topic: a dictionary page for
+      // "best" must not outrank a page about the laptop the query asks for.
+      const w = FILLER_WORDS.has(t) ? 0.25 : 1;
+      if (termIn(title, t)) score += 3 * w;
+      if (termIn(url, t)) score += 2 * w;
+      if (termIn(snippet, t)) score += 1 * w;
     }
     return { r, i, score };
   });

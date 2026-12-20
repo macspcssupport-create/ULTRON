@@ -74,7 +74,49 @@ export async function probeBrowser({ env = process.env, platform = process.platf
     await browser.close();
   }
 }
-const settle = (page) => page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {}).then(() => new Promise((r) => setTimeout(r, 250)));
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const settle = (page) => page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {}).then(() => delay(250));
+
+// Heavy sites (YouTube and other script-built apps) finish DOMContentLoaded while the
+// body is still an empty shell: their words arrive a moment later. After a navigation,
+// wait until the page has text and has stopped changing, or, for a page with no words,
+// until it has loaded plus a short grace. Every wait is bounded, so a slow or endless
+// page never holds open() for long.
+const CONTENT_WAIT_MS = 3500; // longest wait for a page's first words
+const CONTENT_QUIET_MS = 200; // text and element count must stay the same this long
+const CONTENT_POLL_MS = 80;
+const EMPTY_PAGE_GRACE_MS = 700; // a page with no words gets this long after load to draw some
+
+async function settleContent(page) {
+  await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
+  const started = Date.now();
+  let last = null;
+  let stableSince = started;
+  let loadedSince = 0;
+  while (Date.now() - started < CONTENT_WAIT_MS) {
+    let p;
+    try {
+      p = await page.evaluate(() => {
+        const body = document.body;
+        const text = body ? String(body.innerText || '').trim() : '';
+        return { words: text.length > 0, count: text.length + (body ? body.getElementsByTagName('*').length : 0), loaded: document.readyState === 'complete' };
+      });
+    } catch {
+      break; // the page closed or started another navigation
+    }
+    const sig = `${p.words}|${p.count}|${p.loaded}`;
+    if (sig !== last) {
+      last = sig;
+      stableSince = Date.now();
+    }
+    if (p.loaded && !loadedSince) loadedSince = Date.now();
+    const quiet = Date.now() - stableSince >= CONTENT_QUIET_MS;
+    if (quiet && p.words) break;
+    if (quiet && loadedSince && Date.now() - loadedSince >= EMPTY_PAGE_GRACE_MS) break;
+    await delay(CONTENT_POLL_MS);
+  }
+  await delay(80);
+}
 
 export class UltronBrowser {
   constructor({ profileDir, launchOptions = browserLaunchOptions(), onState, log } = {}) {
@@ -214,7 +256,7 @@ export class UltronBrowser {
     } catch (e) {
       throw new Error(`Could not open ${target}: ${String(e?.message || e).split('\n')[0]}`);
     }
-    await settle(this.page);
+    await settleContent(this.page);
     this.#invalidate();
     return this.state();
   }
@@ -658,19 +700,19 @@ export class UltronBrowser {
     return this.#serial(() => this.#backNow());
   }
 
-  async #backNow() { await this.ensure(); this.#invalidate(); await this.page.goBack({ timeout: 15000 }).catch(() => {}); await settle(this.page); this.#invalidate(); return this.state(); }
+  async #backNow() { await this.ensure(); this.#invalidate(); await this.page.goBack({ timeout: 15000 }).catch(() => {}); await settleContent(this.page); this.#invalidate(); return this.state(); }
 
   forward() {
     return this.#serial(() => this.#forwardNow());
   }
 
-  async #forwardNow() { await this.ensure(); this.#invalidate(); await this.page.goForward({ timeout: 15000 }).catch(() => {}); await settle(this.page); this.#invalidate(); return this.state(); }
+  async #forwardNow() { await this.ensure(); this.#invalidate(); await this.page.goForward({ timeout: 15000 }).catch(() => {}); await settleContent(this.page); this.#invalidate(); return this.state(); }
 
   reload() {
     return this.#serial(() => this.#reloadNow());
   }
 
-  async #reloadNow() { await this.ensure(); this.#invalidate(); await this.page.reload({ timeout: 45000 }); await settle(this.page); this.#invalidate(); return this.state(); }
+  async #reloadNow() { await this.ensure(); this.#invalidate(); await this.page.reload({ timeout: 45000 }); await settleContent(this.page); this.#invalidate(); return this.state(); }
 
   // Input sir gives through the live panel.
   userInput(ev) {

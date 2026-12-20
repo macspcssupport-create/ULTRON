@@ -457,6 +457,109 @@ test('agent: the local persona names the image tools and the browser typing tip'
   assert.match(p, /NEVER type into Google Images/);
   assert.match(p, /action "type".*submit true/);
   assert.match(p, /spelling mistakes in product names/);
+  assert.match(p, /open: open a website in sir's REAL browser/i);
+  assert.match(p, /"open YouTube", "open Chrome", "open Discord", call open/);
+  assert.match(p, /OWN private browser \(headless, not sir's browser/);
+  assert.match(p, /open call succeeded/);
+});
+
+test('agent: typing on screen when asked to open a site gets one nudge to call open', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['computer', { action: 'type', text: 'youtube.com', window: 'Google Chrome' }]),
+    'I have opened youtube.com in your Chrome browser.',
+    'Sorry, sir. It did not open.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: (name, args) => (args.action === 'type'
+      ? { canonical: 'mcp__ultron__computer', input: { action: 'type', text: 'youtube.com', window: 'Google Chrome' }, output: 'Done: type.\nWindow "ULTRON" (msedge).' }
+      : {}) });
+    const { reply } = await agent(o, kit, { text: 'can you open youtube.com for me in my chrome browser' });
+    assert.equal(o.chats().length, 3, 'the false claim got one reminder');
+    const nudged = o.chats()[2].messages;
+    assert.match(nudged.at(-1).content, /^Nothing has opened yet: computer only typed or clicked/);
+    assert.match(nudged.at(-1).content, /"target":"youtube\.com","app":"chrome"/);
+    assert.match(nudged.at(-1).content, /tell sir plainly what failed/);
+    assert.match(reply.segments.at(-1).text, /did not open/);
+  } finally {
+    await o.close();
+  }
+  const ok = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['open', { target: 'youtube.com', app: 'chrome' }]),
+    'Opened YouTube in your Chrome, sir.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__open', input: { target: 'youtube.com', app: 'chrome' }, output: 'Opened https://www.youtube.com/ in Google Chrome.' }) });
+    await agent(ok, kit, { text: 'open youtube in chrome' });
+    assert.equal(ok.chats().length, 2, 'a successful open is not nudged');
+  } finally {
+    await ok.close();
+  }
+});
+
+test('agent: a batched computer action that only types also gets the open nudge', async () => {
+  const batch = { actions: [{ action: 'type', text: 'youtube.com' }, { action: 'key', text: 'Return' }], window: 'Google Chrome' };
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['computer', batch]),
+    'I opened YouTube for you, sir.',
+    'Sorry, sir. It did not open.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__computer', input: batch, output: 'Done: type, key.' }) });
+    const { reply } = await agent(o, kit, { text: 'open youtube for me' });
+    assert.equal(o.chats().length, 3, 'the false claim got one reminder');
+    assert.match(o.chats()[2].messages.at(-1).content, /^Nothing has opened yet/);
+    assert.match(reply.segments.at(-1).text, /did not open/);
+  } finally {
+    await o.close();
+  }
+});
+
+test('agent: an unrelated shell command does not count as opening something', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'Get-ChildItem' }]),
+    callStep(['computer', { action: 'type', text: 'youtube.com', window: 'Google Chrome' }]),
+    'I opened YouTube in your browser.',
+    'Sorry, sir. It failed.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: (name, args) => (args.action === 'type'
+      ? { canonical: 'mcp__ultron__computer', input: { action: 'type', text: 'youtube.com', window: 'Google Chrome' }, output: 'Done: type.' }
+      : {}) });
+    const { reply } = await agent(o, kit, { text: 'can you open youtube.com for me in my chrome browser' });
+    assert.equal(o.chats().length, 4, 'listing files did not silence the reminder');
+    assert.match(o.chats()[3].messages.at(-1).content, /^Nothing has opened yet/);
+    assert.match(reply.segments.at(-1).text, /failed/);
+  } finally {
+    await o.close();
+  }
+});
+
+test('agent: a shell command that starts the browser counts as opening it', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'Start-Process chrome "https://www.youtube.com"' }]),
+    'Opened YouTube in Chrome, sir.',
+  ]) });
+  try {
+    const kit = fakeKit();
+    await agent(o, kit, { text: 'open youtube in chrome' });
+    assert.equal(o.chats().length, 2, 'no nudge after a shell start');
+  } finally {
+    await o.close();
+  }
+});
+
+test('agent: a plain answer with no open claim is not nudged to open', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['computer', { action: 'left_click', coordinate: [10, 20] }]),
+    'Dark mode is on now, sir.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__computer', input: { action: 'left_click', coordinate: [10, 20] }, output: 'Done: left_click.' }) });
+    await agent(o, kit, { text: 'open the settings app and turn on dark mode' });
+    assert.equal(o.chats().length, 2, 'a click-only answer that does not claim an open is not nudged');
+  } finally {
+    await o.close();
+  }
 });
 
 test('agent: the window sees at most 2000 characters of a result, the model more', async () => {

@@ -171,6 +171,8 @@ export function describeTool(tool, input = {}) {
         return fit(i.query ? `Found a picture: ${i.query}` : 'Found a picture');
       case 'web_search':
         return fit(i.query ? `Searched the web: ${i.query}` : 'Searched the web');
+      case 'open':
+        return fit(`Opened ${i.target || 'an item'}${i.app ? ` in ${i.app}` : ''}`);
       default:
         break;
     }

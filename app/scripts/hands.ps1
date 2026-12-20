@@ -582,7 +582,9 @@ public static class UltronHands
         if (IsIconic(h))
         {
             ShowWindowAsync(h, 9); // SW_RESTORE, without waiting on the app
-            Thread.Sleep(80);
+            // Some apps restore slowly: wait until the window is back (up to 500 ms), then settle.
+            for (int wait = 0; wait < 20 && IsIconic(h); wait++) Thread.Sleep(25);
+            Thread.Sleep(40);
         }
         if (TryFront(h)) return true;
         // An empty mouse event makes this helper the last source of input.
@@ -590,11 +592,18 @@ public static class UltronHands
         if (TryFront(h)) return true;
         // Alt held while switching lifts the foreground lock. An unassigned key (0xE8) tapped
         // while Alt is down keeps the Alt release from opening a menu bar.
+        bool ok = false;
         Key(0x12, false);
-        Key(0xE8, false);
-        Key(0xE8, true);
-        bool ok = TryFront(h);
-        Key(0x12, true);
+        try
+        {
+            Key(0xE8, false);
+            Key(0xE8, true);
+            ok = TryFront(h);
+        }
+        finally
+        {
+            Key(0x12, true); // never leave Alt held down
+        }
         if (ok) return true;
         // Last resort: share input state with the window in front for a moment.
         uint unused;
@@ -617,8 +626,13 @@ public static class UltronHands
     static bool TryFront(IntPtr h)
     {
         SetForegroundWindow(h);
-        Thread.Sleep(40);
-        return IsFront(h);
+        // The switch is usually instant, but a busy app can take a few moments.
+        for (int i = 0; i < 8; i++)
+        {
+            Thread.Sleep(25);
+            if (IsFront(h)) return true;
+        }
+        return false;
     }
 
     static bool IsFront(IntPtr h)
@@ -1073,9 +1087,23 @@ public static class UltronHands
         return i;
     }
 
+    // Best effort, for the focus tricks that must still try every step if input is blocked.
     static void Send(INPUT[] inputs)
     {
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    // Real input: SendInput returns how many events Windows inserted. Fewer means the app
+    // in front is elevated, the PC is locked or another process blocked it, so report that
+    // instead of claiming a click or text that never happened.
+    static void SendInputs(INPUT[] inputs)
+    {
+        uint n = (uint)inputs.Length;
+        if (SendInput(n, inputs, Marshal.SizeOf(typeof(INPUT))) != n)
+        {
+            int code = Marshal.GetLastWin32Error();
+            throw new Exception("Windows blocked the input" + (code != 0 ? " (error " + code + ")" : "") + ". The app in front may be running as administrator, or the PC is locked.");
+        }
     }
 
     static uint DownFlag(string button)
@@ -1092,25 +1120,50 @@ public static class UltronHands
         return MOUSEEVENTF_LEFTUP;
     }
 
-    public static void Down(string button) { Send(new INPUT[] { Mouse(DownFlag(button), 0) }); }
+    public static void Down(string button) { SendInputs(new INPUT[] { Mouse(DownFlag(button), 0) }); }
 
-    public static void Up(string button) { Send(new INPUT[] { Mouse(UpFlag(button), 0) }); }
+    public static void Up(string button) { SendInputs(new INPUT[] { Mouse(UpFlag(button), 0) }); }
+
+    // Let go of held keys from index 'from' down to 0: best effort, never hides the first error.
+    static void ReleaseKeys(int[] vks, int from)
+    {
+        for (int i = from; i >= 0; i--)
+        {
+            try { SendInputs(new INPUT[] { KeyInput((ushort)vks[i], true) }); }
+            catch { /* already failing: still try to release the rest */ }
+            Thread.Sleep(5);
+        }
+    }
 
     public static void Click(string button, int count, int[] hold)
     {
-        if (hold != null) { foreach (int vk in hold) Key((ushort)vk, false); }
-        for (int i = 0; i < count; i++)
+        int held = 0;
+        try
         {
-            Send(new INPUT[] { Mouse(DownFlag(button), 0), Mouse(UpFlag(button), 0) });
-            if (i < count - 1) Thread.Sleep(45);
+            if (hold != null)
+            {
+                for (; held < hold.Length; held++)
+                {
+                    SendInputs(new INPUT[] { KeyInput((ushort)hold[held], false) });
+                    Thread.Sleep(10);
+                }
+            }
+            for (int i = 0; i < count; i++)
+            {
+                SendInputs(new INPUT[] { Mouse(DownFlag(button), 0), Mouse(UpFlag(button), 0) });
+                if (i < count - 1) Thread.Sleep(45);
+            }
         }
-        if (hold != null) { for (int i = hold.Length - 1; i >= 0; i--) Key((ushort)hold[i], true); }
+        finally
+        {
+            if (held > 0) ReleaseKeys(hold, held - 1); // a stuck Ctrl or Shift would change what comes next
+        }
     }
 
     public static void Wheel(int dx, int dy)
     {
-        if (dy != 0) Send(new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, unchecked((uint)(dy * 120))) });
-        if (dx != 0) Send(new INPUT[] { Mouse(MOUSEEVENTF_HWHEEL, unchecked((uint)(dx * 120))) });
+        if (dy != 0) SendInputs(new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, unchecked((uint)(dy * 120))) });
+        if (dx != 0) SendInputs(new INPUT[] { Mouse(MOUSEEVENTF_HWHEEL, unchecked((uint)(dx * 120))) });
     }
 
     static bool Extended(ushort vk)
@@ -1118,7 +1171,7 @@ public static class UltronHands
         return (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C || vk == 0x5D;
     }
 
-    static void Key(ushort vk, bool up)
+    static INPUT KeyInput(ushort vk, bool up)
     {
         INPUT i = new INPUT();
         i.type = INPUT_KEYBOARD;
@@ -1126,13 +1179,39 @@ public static class UltronHands
         uint flags = up ? KEYEVENTF_KEYUP : 0;
         if (Extended(vk)) flags |= KEYEVENTF_EXTENDEDKEY;
         i.u.ki.dwFlags = flags;
-        Send(new INPUT[] { i });
+        return i;
+    }
+
+    // Best effort, for the focus tricks that run before the real keystrokes.
+    static void Key(ushort vk, bool up)
+    {
+        Send(new INPUT[] { KeyInput(vk, up) });
     }
 
     public static void Keys(int[] vks)
     {
-        foreach (int vk in vks) { Key((ushort)vk, false); Thread.Sleep(10); }
-        for (int i = vks.Length - 1; i >= 0; i--) { Key((ushort)vks[i], true); Thread.Sleep(10); }
+        int down = 0;
+        try
+        {
+            for (; down < vks.Length; down++)
+            {
+                SendInputs(new INPUT[] { KeyInput((ushort)vks[down], false) });
+                Thread.Sleep(10);
+            }
+        }
+        catch
+        {
+            if (down > 0) ReleaseKeys(vks, down - 1); // let go of modifiers if the combo could not start
+            throw;
+        }
+        Exception first = null;
+        for (int i = vks.Length - 1; i >= 0; i--)
+        {
+            try { SendInputs(new INPUT[] { KeyInput((ushort)vks[i], true) }); }
+            catch (Exception e) { if (first == null) first = e; }
+            Thread.Sleep(10);
+        }
+        if (first != null) throw first;
     }
 
     static bool InCorner()
@@ -1155,8 +1234,8 @@ public static class UltronHands
                 throw new Exception("Stopped: sir moved the mouse into the top-left corner (the emergency stop). Ask sir before using the mouse or keyboard again.");
             }
             if (c == '\r') continue;
-            if (c == '\n') { Key(0x0D, false); Key(0x0D, true); continue; }
-            if (c == '\t') { Key(0x09, false); Key(0x09, true); continue; }
+            if (c == '\n') { SendInputs(new INPUT[] { KeyInput(0x0D, false), KeyInput(0x0D, true) }); continue; }
+            if (c == '\t') { SendInputs(new INPUT[] { KeyInput(0x09, false), KeyInput(0x09, true) }); continue; }
             INPUT down = new INPUT();
             down.type = INPUT_KEYBOARD;
             down.u.ki.wScan = c;
@@ -1165,7 +1244,7 @@ public static class UltronHands
             up.type = INPUT_KEYBOARD;
             up.u.ki.wScan = c;
             up.u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-            Send(new INPUT[] { down, up });
+            SendInputs(new INPUT[] { down, up });
             Thread.Sleep(5);
         }
     }

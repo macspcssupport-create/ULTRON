@@ -381,6 +381,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   const costInfo = () => ({ spentTodayUsd: usage.day(localDate()).costUsd || 0, limits: { dailyBudgetUsd: settings.get().dailyBudgetUsd, saverAfterUsd: settings.get().saverAfterUsd } });
   const toolDeps = (ctx = {}) => ({
     memory, paths, browser, computer, sandbox: sb.sandbox, sandboxInfo: sb.availability, chats, skills, scheduler, projects, watchers,
+    workDir: ctx.workDir || settings.get().workDir,
     askSir: ctx.askSir,
     chatId: ctx.chat?.id,
     costInfo,
@@ -491,7 +492,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     const vision = caps.vision === true;
     const guardHook = makeGuardHook({ isOn: guardIsOn, emit, confirms, chatId: chat.id, interactive });
     const toolkit = createLocalToolkit({
-      defs: defs || ultronToolDefs(toolDeps({ chat, askSir, hack, vision })),
+      defs: defs || ultronToolDefs(toolDeps({ chat, askSir, hack, vision, workDir: cwd })),
       cwd,
       platform: process.platform,
       hack: hackOn, // live: switched off in the middle of a reply, the safety net is back for its next step
