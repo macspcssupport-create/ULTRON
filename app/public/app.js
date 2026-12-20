@@ -78,6 +78,9 @@
   };
   // How Ultron addresses sir (the "Ultron calls you" setting).
   const addr = () => state.data?.settings?.address || 'sir';
+  // The minimize strip: the layout stays the same page underneath; this only tracks
+  // whether the window is in strip mode and which OK card the strip is showing.
+  const mini = { on: false, pending: false, confirmId: null };
 
   // ---------------- API ----------------
   async function api(path, { method = 'GET', body } = {}) {
@@ -111,6 +114,7 @@
     t.hidden = false;
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => { t.hidden = true; }, ms);
+    if (mini.on) miniStatus(msg, 'error'); // the strip has no room for the toast
   }
 
   const money = (n, { sign = false } = {}) => {
@@ -303,6 +307,199 @@
     modal.showModal();
   }
 
+  // ---------------- minimize strip ----------------
+  // Every request sent from the strip carries watch: true, so the core takes a fresh look
+  // at the screen for that request. send() still runs the normal turn, so the chat and the
+  // hidden page stay in sync; the strip just mirrors its status and reply on one line.
+  function miniStatus(text, kind = '') {
+    const strip = $('#miniStrip');
+    const el = $('#miniStatus');
+    if (!strip || !el) return;
+    const line = String(text ?? '').replace(/\s+/g, ' ').trim() || 'Ready';
+    if (el.textContent !== line) el.textContent = line;
+    el.title = line;
+    strip.classList.toggle('mini-busy', kind === 'busy');
+    strip.classList.toggle('mini-error', kind === 'error');
+    strip.classList.toggle('mini-done', kind === 'done');
+  }
+
+  function updateMiniComposer() {
+    const btn = $('#miniSend');
+    const input = $('#miniInput');
+    if (!btn || !input) return;
+    const busy = Boolean(state.chatId && state.busy.has(state.chatId));
+    btn.classList.toggle('busy', busy);
+    btn.title = busy ? 'Stop (Esc)' : 'Send';
+    btn.setAttribute('aria-label', busy ? 'Stop' : 'Send');
+    btn.disabled = !busy && !input.value.trim();
+  }
+
+  function setMiniUi(on) {
+    mini.on = on === true;
+    session.set('ultron.mini', mini.on ? '1' : ''); // a reload in the strip paints the strip at once
+    document.documentElement.classList.toggle('mini', mini.on);
+    const strip = $('#miniStrip');
+    if (strip) strip.hidden = !mini.on;
+    if (mini.on) {
+      miniStatus('Ready · watches your screen when you ask');
+      updateMiniComposer();
+      setTimeout(() => { try { $('#miniInput')?.focus(); } catch { /* not ready */ } }, 30);
+    } else {
+      mini.confirmId = null;
+      const cf = $('#miniConfirm');
+      if (cf) cf.hidden = true;
+    }
+  }
+
+  async function enterMini() {
+    if (mini.on || mini.pending) return;
+    mini.pending = true;
+    setMiniUi(true);
+    miniStatus('Shrinking to the top strip…', 'busy');
+    try {
+      // The core needs to know what the browser draws around the page (title bar, borders) so
+      // the strip is all page: the window is made larger by this much and clipped to the page.
+      const dpr = window.devicePixelRatio || 1;
+      const chrome = {
+        w: Math.max(0, Math.round((window.outerWidth - window.innerWidth) * dpr)),
+        h: Math.max(0, Math.round((window.outerHeight - window.innerHeight) * dpr)),
+      };
+      const r = await api('/api/mini', { method: 'POST', body: { on: true, chrome } });
+      if (!r || r.applied === false) {
+        setMiniUi(false);
+        toast(r?.error || 'Could not shrink the window to the top strip.');
+        return;
+      }
+      if (state.data) state.data.mini = true;
+      miniStatus('Ready · watches your screen when you ask');
+      syncMiniConfirm();
+    } catch (e) {
+      setMiniUi(false);
+      toast(e.message || 'Could not shrink the window to the top strip.');
+    } finally {
+      mini.pending = false;
+      updateMiniComposer();
+    }
+  }
+
+  async function exitMini() {
+    if (!mini.on || mini.pending) return;
+    mini.pending = true;
+    try {
+      const r = await api('/api/mini', { method: 'POST', body: { on: false } });
+      if (r && r.applied === false) {
+        // The window may still be clipped: stay in strip mode so the user can try again.
+        toast(r.error || 'Could not put the window back.');
+        return;
+      }
+      if (state.data) state.data.mini = false;
+      mini.pending = false;
+      setMiniUi(false);
+      updateComposer();
+      setTimeout(() => { try { $('#input')?.focus(); } catch { /* not ready */ } }, 40);
+    } catch (e) {
+      toast(e.message || 'Could not put the window back.');
+    } finally {
+      mini.pending = false;
+    }
+  }
+
+  function toggleMini() {
+    if (mini.pending) return;
+    if (mini.on) exitMini();
+    else enterMini();
+  }
+
+  function miniStart(watch) {
+    if (!mini.on) return;
+    mini.confirmId = null;
+    const cf = $('#miniConfirm');
+    if (cf) cf.hidden = true;
+    miniStatus(watch ? 'Watching your screen…' : 'Working on it…', 'busy');
+    updateMiniComposer();
+  }
+
+  function miniActivity(name, input) {
+    if (!mini.on) return;
+    const [title, detail] = toolLabel(name, input);
+    miniStatus(detail ? `${title} · ${String(detail).split('\n')[0].slice(0, 90)}` : title, 'busy');
+  }
+
+  function miniReply(text, error) {
+    if (!mini.on) return;
+    if (error) miniStatus(error, 'error');
+    else if (text) miniStatus(plainText(text), 'done');
+    else miniStatus('Done', 'done');
+    updateMiniComposer();
+  }
+
+  function miniConfirm(ev, chatId) {
+    if (!mini.on) return;
+    if (chatId && state.chatId && chatId !== state.chatId) return;
+    mini.confirmId = ev.id;
+    const cf = $('#miniConfirm');
+    if (cf) cf.hidden = false;
+    miniStatus(`Needs your OK: ${plainText(ev.command).slice(0, 90)}`, 'error');
+  }
+
+  function miniConfirmResult(id, allowed) {
+    if (!mini.on || mini.confirmId !== id) return;
+    mini.confirmId = null;
+    const cf = $('#miniConfirm');
+    if (cf) cf.hidden = true;
+    miniStatus(allowed ? 'Allowed. Running it now…' : 'Declined. It did not run.', allowed ? 'busy' : '');
+  }
+
+  // Shows Allow/Deny again when a pending OK comes back into the strip (reload, or shrinking
+  // again while a command still waits), and hides them if it was answered or stopped elsewhere.
+  function syncMiniConfirm() {
+    if (!mini.on) return;
+    const pending = [...state.confirms.values()].filter((c) => c && c.id);
+    const mine = pending.find((c) => !c.chatId || !state.chatId || c.chatId === state.chatId) || null;
+    const cf = $('#miniConfirm');
+    if (mine) {
+      if (mini.confirmId !== mine.id) miniConfirm(mine, mine.chatId);
+      return;
+    }
+    if (mini.confirmId) {
+      mini.confirmId = null;
+      if (cf) cf.hidden = true;
+      const el = $('#miniStatus');
+      if (el && /^Needs your OK/.test(el.textContent)) miniStatus('Ready · watches your screen when you ask');
+    }
+  }
+
+  async function answerMiniConfirm(allow) {
+    const id = mini.confirmId;
+    if (!id) return;
+    mini.confirmId = null;
+    const cf = $('#miniConfirm');
+    if (cf) cf.hidden = true;
+    try {
+      const r = await api('/api/confirm', { method: 'POST', body: { id, allow } });
+      settleConfirmById(id, allow);
+      if (r && r.ok === false) {
+        miniStatus('That request was already answered.');
+        refreshState();
+      } else {
+        miniStatus(allow ? 'Allowed. Running it now…' : 'Declined. It did not run.', allow ? 'busy' : '');
+      }
+    } catch (e) {
+      miniStatus(e.message, 'error');
+    }
+  }
+
+  function miniSubmit() {
+    const box = $('#miniInput');
+    if (!box) return;
+    if (state.chatId && state.busy.has(state.chatId)) { stopTurn(); return; }
+    const text = box.value.trim();
+    if (!text) return;
+    box.value = '';
+    updateMiniComposer();
+    send(text, { watch: true });
+  }
+
   function plainText(md) {
     return String(md || '')
       .replace(/```[\s\S]*?```/g, ' (code) ')
@@ -441,7 +638,7 @@
       return;
     }
     state.wakeTurn = true;
-    send(text);
+    send(text, mini.on ? { watch: true } : {});
   }
   if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
 
@@ -456,23 +653,28 @@
     rec.interimResults = true;
     rec.continuous = false;
     let finalText = '';
-    const base = $('#input').value ? `${$('#input').value.trim()} ` : '';
+    const forMini = mini.on; // the strip has its own box; the turn starts from where the mic was pressed
+    const box = forMini ? $('#miniInput') : $('#input');
+    const base = box.value ? `${box.value.trim()} ` : '';
     rec.onresult = (e) => {
       let interim = '';
       for (const r of e.results) (r.isFinal ? (finalText += r[0].transcript) : (interim += r[0].transcript));
-      $('#input').value = base + finalText + interim;
-      autoSize();
+      box.value = base + finalText + interim;
+      if (forMini) updateMiniComposer();
+      else autoSize();
     };
     rec.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') toast(`Mic: ${e.error}`); };
     rec.onend = () => {
       state.recognition = null;
       $('#micBtn').classList.remove('listening');
+      $('#miniMic')?.classList.remove('listening');
       updateCore();
       resumeWake();
-      if (finalText.trim()) sendFromComposer();
+      if (finalText.trim()) { if (mini.on) miniSubmit(); else sendFromComposer(); }
     };
     state.recognition = rec;
     $('#micBtn').classList.add('listening');
+    $('#miniMic')?.classList.add('listening');
     if (window.speechSynthesis) speechSynthesis.cancel();
     rec.start();
     return undefined;
@@ -1623,6 +1825,7 @@
     if (exportBtn) exportBtn.disabled = !$('#messages .msg');
     const downloadBtn = $('#downloadChatBtn');
     if (downloadBtn) downloadBtn.disabled = !$('#messages .msg');
+    updateMiniComposer();
     updateJumpLatest();
   }
 
@@ -1685,8 +1888,9 @@
     if (state.chatId && state.busy.has(state.chatId)) return stopTurn();
     if (state.rebooting) return toast(`Ultron is restarting, ${addr()}. One moment.`);
     if (state.attaching) return toast('Still attaching. One moment.');
-    const text = (textOverride ?? $('#input').value).trim();
-    const attachments = state.attachments.slice();
+    const fromMini = mini.on; // a request from the top strip: it watches the screen and uses no attachments
+    const text = (textOverride ?? (fromMini ? $('#miniInput').value : $('#input').value)).trim();
+    const attachments = fromMini ? [] : state.attachments.slice();
     const byVoice = Boolean(state.wakeTurn);
     state.wakeTurn = false;
     if (!text && !attachments.length) return undefined;
@@ -1698,10 +1902,15 @@
       if (state.chatId) newChat(); // the upgrade runs in its own new chat
     }
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
-    $('#input').value = '';
-    state.attachments = [];
-    renderAttachments();
-    autoSize();
+    if (fromMini) {
+      $('#miniInput').value = '';
+      miniStart(extra.watch === true);
+    } else {
+      $('#input').value = '';
+      state.attachments = [];
+      renderAttachments();
+      autoSize();
+    }
     if (window.speechSynthesis) speechSynthesis.cancel();
 
     $('#welcome').hidden = true;
@@ -1760,6 +1969,7 @@
           turnUsage.live += ev.delta.length / 4;
           if (!turnUsage.exact) turnUsage.costUsd = estimateCost(turnUsage);
           if (state.chatId === chatId) renderUsage();
+          if (mini.on) miniStatus(fullText.length > 180 ? `…${fullText.slice(-180)}` : fullText, 'busy');
           if (!rafPending) { rafPending = true; requestAnimationFrame(flushText); }
           break;
         case 'thinking':
@@ -1790,6 +2000,7 @@
             thinkingUi.fire(t.region);
             fireCores(t.region);
             const [title, detail] = toolLabel(ev.name, ev.input);
+            if (mini.on) miniActivity(ev.name, ev.input);
             mindStream({ kind: 'step', text: `${title}${detail ? ` · ${String(detail).split('\n')[0].slice(0, 80)}` : ''}`, region: t.region, tag: toolTag(ev.name, ev.input)[1] });
           }
           if (ev.name.startsWith('mcp__ultron__browser_') && ev.name !== 'mcp__ultron__browser_nav') browserDriving(ev.id, true);
@@ -1806,6 +2017,7 @@
           if (PICTURE_TOOL_RE.test(String(ev.name || ''))) picturesChanged();
           break;
         case 'confirm': {
+          if (mini.on) miniConfirm(ev, chatId);
           ensureThinkingGone();
           let card = confirmCards.get(ev.id);
           if (!card || !card.isConnected) {
@@ -1819,6 +2031,7 @@
           break;
         }
         case 'confirm_result': {
+          miniConfirmResult(ev.id, ev.allowed);
           settleConfirmById(ev.id, ev.allowed);
           shell.body.append(thinking);
           thinkingUi.shown();
@@ -1848,6 +2061,7 @@
           ensureThinkingGone();
           shell.body.append(errorCard(ev.message, { code: ev.code, retry: extra.thinkHarder ? null : () => send(text, improve ? { improve: true } : {}) }));
           reply.error = ev.message;
+          if (mini.on) miniStatus(ev.message, 'error');
           if (ev.code === 'authentication_failed') { state.auth = { ...(state.auth || {}), loggedIn: false }; renderStatus(); }
           break;
         case 'done':
@@ -1910,6 +2124,7 @@
       if (state.chatId === chatId) renderUsage();
       metaBar(shell.meta, fullText.trim(), reply, chatId);
       if (chatId) { state.busy.delete(chatId); state.live.delete(chatId); state.endedAt.set(chatId, Date.now()); }
+      if (mini.on) miniReply(fullText, reply.error);
       updateComposer();
       mindLive(false, plainLine(fullText) || undefined);
       if (state.chatId === chatId) updateFresh(lastTurnContext);
@@ -2398,6 +2613,7 @@
   function onConfirmEvent(ev) {
     if (!ev?.id || !ev.chatId) return;
     state.confirms.set(ev.id, { ...ev, liveAt: Date.now() });
+    if (mini.on) miniConfirm(ev, ev.chatId);
     if (state.chatId === ev.chatId) {
       if (confirmCards.get(ev.id)?.isConnected) return;
       restoreConfirms(ev.chatId, $('#messages'));
@@ -2407,6 +2623,7 @@
     }
   }
   function onConfirmResult(ev) {
+    miniConfirmResult(ev.id, ev.allowed);
     settleConfirmById(ev.id, ev.allowed);
   }
   // Another window's reply, or one that was running when this window was reloaded.
@@ -2432,7 +2649,13 @@
       for (const [id, c] of state.confirms) if (!pending.has(id) && (c.liveAt || 0) >= asked) pending.set(id, c);
       state.confirms = pending;
       syncBusy(state.data.busy, asked);
-      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 8.8, then 8.8.1 after a self-upgrade
+      // The core keeps whether the window is in the top strip (true after a reload in the strip).
+      if (!mini.pending) {
+        if (state.data.mini === true && !mini.on) setMiniUi(true);
+        else if (state.data.mini !== true && mini.on) setMiniUi(false);
+      }
+      if (mini.on) syncMiniConfirm(); // a pending OK comes back after a reload in the strip
+      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 8.9, then 8.9.1 after a self-upgrade
       applySettings(); // also renders the status line
       Promise.resolve(bootRun.closed).then(sizeWelcomeBrain); // it reads every chat: after the start-up screen
       renderChatList();
@@ -2513,7 +2736,7 @@
     if (s.brain === 'local') {
       return s.localTools === false
         ? 'Free and on your PC. Its tools are switched off in Settings, so it only talks.'
-        : 'Free and on your PC. It works like Claude: commands, files, the screen, the mouse and the browser. Slower, and smaller models slip more.';
+        : 'Free and on your PC. It takes over your PC like Claude: the screen, mouse and keyboard, commands, files and the browser. Slower, and smaller models slip more.';
     }
     return state.data.models.find((m) => m.id === s.model)?.note || '';
   }
@@ -2522,7 +2745,7 @@
   function renderLocalAbout(s) {
     const net = s.hackMode === true ? 'in HACK MODE with no safety net' : 'with the same safety check';
     $('#localAbout').textContent = s.localTools !== false
-      ? `A free brain on this PC, through Ollama, for when credits run out. It works like Claude: commands, files, the screen, the mouse and keyboard, and the browser, ${net}. Qwen3 8B or larger gives the best answers and tool use; smaller or older models are quicker but slip more.`
+      ? `A free brain on this PC, through Ollama, for when credits run out. It can take over your PC like Claude: the real screen, mouse and keyboard, commands, files and the browser, ${net}. It also works in the top strip (Ctrl+M). Qwen3 8B or larger gives the best answers and tool use; smaller or older models are quicker but slip more.`
       : 'A free brain on this PC, through Ollama, for when credits run out. Its tools are switched off, so it only talks: no commands, files, mouse or browser.';
   }
 
@@ -3556,6 +3779,14 @@
     $('#collapseSidebar').onclick = () => toggle('ultron.sidebar');
     $('#showSidebar').onclick = () => toggle('ultron.sidebar');
     $('#toggleHud').onclick = () => toggle('ultron.hud');
+    // Minimize strip: the top-bar button, the strip's own controls and its keyboard key.
+    $('#miniBtn').onclick = toggleMini;
+    $('#miniRestore').onclick = exitMini;
+    $('#miniForm').addEventListener('submit', (e) => { e.preventDefault(); miniSubmit(); });
+    $('#miniInput').addEventListener('input', updateMiniComposer);
+    $('#miniMic').onclick = toggleMic;
+    $('#miniAllow').onclick = () => answerMiniConfirm(true);
+    $('#miniDeny').onclick = () => answerMiniConfirm(false);
     $('#toggleVoice').onclick = () => {
       if (!state.data) return;
       saveSetting({ voiceReplies: !state.data.settings.voiceReplies }).then(() => toast(state.data.settings.voiceReplies ? 'Ultron will read replies aloud' : 'Voice replies off'));
@@ -3638,6 +3869,8 @@
       // and shortcuts stay behind it.
       const dialogOpen = $('#settingsModal').open || $('#shortcutsModal').open || Boolean($('#lightboxModal')?.open) || Boolean($('#localModal')?.open);
       if (e.key === 'Escape' && !e.ultronHandled && $('#brainPop').hidden && state.chatId && state.busy.has(state.chatId) && !dialogOpen) { e.preventDefault(); stopTurn(); }
+      // Minimize/restore the top strip from anywhere in the window (even while the Mind is open).
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMini(); return; }
       if (dialogOpen || mind?.isOpen) return;
       const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]') || e.target.id === 'bView';
       if (!typing && !mod && !e.altKey && (e.key === '?' || (e.key === '/' && e.shiftKey))) { e.preventDefault(); openShortcuts(); return; }
@@ -4200,6 +4433,7 @@
 
   async function init() {
     runBoot(); // first: the overlay is already painted by index.html
+    if (session.get('ultron.mini') === '1') setMiniUi(true); // reloaded in the strip: still no flash of the full window
     window.UltronBrain?.setEffects(savedEffects());
     wire();
     wireBrowser();
@@ -4213,7 +4447,7 @@
     await refreshState();
     checkAuth();
     startupCheck();
-    $('#input').focus();
+    (mini.on ? $('#miniInput') : $('#input')).focus();
     setInterval(refreshState, 60000);
   }
 

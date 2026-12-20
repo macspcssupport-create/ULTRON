@@ -34,6 +34,8 @@ export function callTimeout(cmd, args = {}) {
     }
     case 'capture':
       return 30_000;
+    case 'window_frame':
+      return 20_000;
     default:
       return 15_000;
   }

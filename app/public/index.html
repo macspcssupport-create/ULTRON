@@ -152,6 +152,9 @@
           <button class="icon-btn" id="toggleVoice" title="Read replies aloud" aria-pressed="false" aria-label="Read replies aloud">
             <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
           </button>
+          <button class="icon-btn" id="miniBtn" type="button" title="Minimize to top strip (Ctrl+M)" aria-label="Minimize to top strip">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16v5H4z"/><path d="M12 12v7M8.5 15.5L12 19l3.5-3.5"/></svg>
+          </button>
           <button class="icon-btn" id="toggleHud" title="Command panel (Ctrl+J)" aria-pressed="true" aria-label="Command panel">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
           </button>
@@ -346,6 +349,7 @@
             <div class="sc-row"><span>Search chats and messages</span><span class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd></span></div>
             <div class="sc-row"><span>Show or hide sidebar</span><span class="keys"><kbd>Ctrl</kbd><kbd>B</kbd></span></div>
             <div class="sc-row"><span>Show or hide command panel</span><span class="keys"><kbd>Ctrl</kbd><kbd>J</kbd></span></div>
+            <div class="sc-row"><span>Minimize to top strip</span><span class="keys"><kbd>Ctrl</kbd><kbd>M</kbd></span></div>
             <div class="sc-row"><span>Open mind map</span><span class="keys"><kbd>M</kbd></span></div>
             <div class="sc-row"><span>Search inside the Mind</span><span class="keys"><kbd>/</kbd></span></div>
             <div class="sc-row"><span>Open Settings</span><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
@@ -466,7 +470,7 @@
         <h3>Local brain</h3>
         <p class="muted small" id="localAbout">A free brain on this PC, through Ollama, for when credits run out. It works like Claude: commands, files, the screen, the mouse and keyboard, and the browser, with the same safety check. Qwen3 8B or larger gives the best answers and tool use; smaller or older models are quicker but slip more.</p>
         <label class="toggle"><input type="checkbox" id="setLocalTools"><span></span>
-          <div><strong>Let the local brain use tools</strong><small>Commands, files, the screen, mouse and keyboard, the browser and every Ultron tool. Models with built-in tool support work best. Off: it only talks.</small></div>
+          <div><strong>Let the local brain use tools</strong><small>Commands, files, the screen, mouse and keyboard (it can take over your PC), the browser and every Ultron tool. Models with built-in tool support work best. Off: it only talks.</small></div>
         </label>
         <p class="small" id="localStatus">Checking Ollama…</p>
         <label class="field">Model <select id="localModel"></select></label>
@@ -624,6 +628,25 @@
       </div>
     </div>
   </dialog>
+
+  <!-- Minimize strip: the whole window while minimized (a slim black strip at the top of the screen). -->
+  <section class="mini-strip" id="miniStrip" hidden aria-label="ULTRON top strip">
+    <div class="mini-top">
+      <span class="mini-dot" id="miniDot" aria-hidden="true"></span>
+      <span class="mini-status" id="miniStatus" role="status" aria-live="polite">Ready</span>
+      <span class="mini-confirm" id="miniConfirm" hidden>
+        <button type="button" class="mini-allow" id="miniAllow">Allow</button>
+        <button type="button" class="mini-deny" id="miniDeny">Deny</button>
+      </span>
+    </div>
+    <form class="mini-row" id="miniForm" autocomplete="off">
+      <span class="mini-orb" aria-hidden="true"></span>
+      <input id="miniInput" type="text" placeholder="Tell ULTRON what to do…" aria-label="Message Ultron from the top strip" spellcheck="false">
+      <button type="button" class="mini-btn" id="miniMic" title="Talk to Ultron" aria-label="Talk to Ultron"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button type="submit" class="mini-btn mini-send" id="miniSend" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" class="i-send"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg viewBox="0 0 24 24" class="i-stop"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></button>
+      <button type="button" class="mini-btn" id="miniRestore" title="Restore window (Ctrl+M)" aria-label="Restore window"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg></button>
+    </form>
+  </section>
 
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="notes" id="notes" aria-live="polite"></div>

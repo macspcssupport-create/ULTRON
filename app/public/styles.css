@@ -1315,3 +1315,87 @@ html[data-effects="off"] .jump-latest { animation: none; }
 .lightbox-next { right: 8px; }
 .lightbox-save, .lightbox-open { padding: 5px 10px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
 .lightbox-close { position: absolute; top: 8px; right: 8px; z-index: 3; background: rgba(10, 10, 14, .72); color: #fff; }
+
+/* ---------- v8.9: minimize strip (top bar mode) ---------- */
+/* Active while <html class="mini">: the window is a slim black strip at the top of the screen.
+   Everything except #miniStrip (a direct child of body) is hidden. */
+html.mini, html.mini body { background: #000 !important; height: 100%; overflow: hidden !important; }
+html.mini body > *:not(#miniStrip) { display: none !important; }
+#miniStrip[hidden] { display: none !important; }
+#miniStrip {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; box-sizing: border-box;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #050506; color: #e9e7e4;
+  border-top: 1px solid rgba(255, 60, 60, .35);
+  font: 14px/1.3 var(--font); -webkit-font-smoothing: antialiased;
+  user-select: none; -webkit-user-select: none;
+}
+.mini-top {
+  flex: 0 0 20px; height: 20px; display: flex; align-items: center; gap: 6px;
+  padding: 3px 12px 0; min-width: 0; font-size: 11px; line-height: 16px;
+  color: #8f959c; letter-spacing: .01em;
+}
+.mini-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
+  background: #ff3b30; box-shadow: 0 0 6px rgba(255, 59, 48, .7);
+}
+.mini-status { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-confirm { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.mini-confirm[hidden] { display: none !important; }
+.mini-allow, .mini-deny {
+  height: 18px; padding: 0 9px; border-radius: 9px; font: 600 10px/1 var(--font);
+  display: inline-flex; align-items: center; cursor: pointer; letter-spacing: .01em;
+}
+.mini-allow { border: 0; background: #e5322d; color: #fff; }
+.mini-allow:hover { background: #ff4a40; }
+.mini-deny { border: 1px solid rgba(255, 255, 255, .24); background: transparent; color: #d8dadd; }
+.mini-deny:hover { background: rgba(255, 255, 255, .09); color: #fff; }
+.mini-allow:focus-visible, .mini-deny:focus-visible { outline: 2px solid #ff3b30; outline-offset: 1px; }
+.mini-row {
+  flex: 1 1 auto; min-height: 0; display: flex; align-items: center; gap: 8px;
+  padding: 0 10px 8px 12px; margin: 0; min-width: 0;
+}
+.mini-orb {
+  width: 22px; height: 22px; border-radius: 50%; flex: 0 0 auto;
+  background: radial-gradient(circle at 38% 35%, #ffe9e5 0%, #ff6b61 22%, #ff2436 55%, #5c000c 82%, #120002 100%);
+  box-shadow: 0 0 12px rgba(255, 40, 50, .45), inset 0 0 6px rgba(255, 255, 255, .25);
+}
+#miniInput {
+  flex: 1 1 auto; min-width: 0; width: 100%; padding: 4px 2px; margin: 0;
+  background: transparent; border: 0; outline: none; border-radius: 0;
+  color: #f4f3f1; font: 450 14px/1.3 var(--font); caret-color: #ff3b30;
+  user-select: text; -webkit-user-select: text;
+}
+#miniInput::placeholder { color: #686e75; opacity: 1; }
+#miniInput:focus, #miniInput:focus-visible { outline: none; box-shadow: none; }
+.mini-btn {
+  width: 28px; height: 28px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: #c9cdd2; cursor: pointer;
+  transition: background .15s, color .15s, opacity .15s;
+}
+.mini-btn svg { width: 17px; height: 17px; }
+.mini-btn:hover { background: rgba(255, 255, 255, .09); color: #fff; }
+.mini-btn:focus-visible { outline: 2px solid #ff3b30; outline-offset: 1px; }
+.mini-btn:disabled { opacity: .35; cursor: default; }
+.mini-send { color: #ff5a4f; }
+.mini-send .i-stop { display: none; }
+.mini-send.busy .i-send { display: none; }
+.mini-send.busy .i-stop { display: block; color: #ff5a4f; }
+#miniMic.listening { color: #ff5a4f; background: rgba(255, 59, 48, .16); }
+.mini-strip.mini-busy .mini-orb { animation: mini-pulse 1.2s ease-in-out infinite; }
+.mini-strip.mini-busy .mini-dot { animation: mini-blink 1.2s ease-in-out infinite; }
+.mini-strip.mini-done .mini-status { color: #d7dadd; }
+.mini-strip.mini-error .mini-status { color: #ff7a70; }
+@keyframes mini-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 12px rgba(255, 40, 50, .45), inset 0 0 6px rgba(255, 255, 255, .25); }
+  50% { transform: scale(1.08); box-shadow: 0 0 18px rgba(255, 60, 60, .75), inset 0 0 8px rgba(255, 255, 255, .35); }
+}
+@keyframes mini-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .mini-strip.mini-busy .mini-orb, .mini-strip.mini-busy .mini-dot { animation: none; }
+}
+@media (max-width: 420px) {
+  .mini-row { gap: 5px; padding: 0 8px 8px 9px; }
+  #miniInput { font-size: 13px; }
+  .mini-orb { width: 18px; height: 18px; }
+}

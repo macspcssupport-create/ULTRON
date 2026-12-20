@@ -1016,6 +1016,47 @@ test('agent: a vision model keeps only the newest picture', async () => {
   }
 });
 
+test('agent: a screen-watch picture rides on the first message for a vision model', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([callStep(['shell', { command: 'dir' }]), 'I see it, sir.']) });
+  try {
+    const kit = fakeKit({ extra: { vision: true } });
+    const { reply } = await agent(o, kit, { text: 'what is on my screen?', caps: { ...CAPS, vision: true }, screenImage: 'SHOT1' });
+    const bodies = o.chats();
+    assert.equal(bodies.length, 2);
+    const first = bodies[0].messages.at(-1);
+    assert.equal(first.role, 'user');
+    assert.match(first.content, /what is on my screen\?/);
+    assert.deepEqual(first.images, ['SHOT1']);
+    assert.equal(bodies[0].messages.filter((m) => m.images).length, 1);
+    assert.deepEqual(bodies[1].messages.filter((m) => Array.isArray(m.images) && m.images.includes('SHOT1')).map((m) => m.images), [['SHOT1']], 'the picture stays on the first message across steps');
+    assert.equal(bodies[1].messages.filter((m) => m.images).length, 1, 'and is not duplicated');
+    assert.equal(reply.segments.at(-1).text, 'I see it, sir.');
+  } finally {
+    await o.close();
+  }
+});
+
+test('agent: a screen-watch picture is not sent to a text-only model or without tools', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted(['OK.']) });
+  try {
+    const kit = fakeKit(); // no vision
+    await agent(o, kit, { text: 'look', caps: { ...CAPS, vision: false }, screenImage: 'SHOT1' });
+    assert.equal(o.chats()[0].messages.some((m) => Array.isArray(m.images)), false);
+
+    const seen = fakeKit({ extra: { vision: true } });
+    await agent(o, seen, { text: 'again', caps: { ...CAPS, vision: true }, screenImage: '' });
+    assert.equal(o.chats().at(-1).messages.some((m) => Array.isArray(m.images)), false, 'an empty picture is not attached');
+
+    const plain = newChat('hello');
+    await runLocalTurn({ chat: plain.chat, text: 'look', settings: { localModel: 'qwen2.5:7b' }, base: o.base, tune: TUNE, persona: 'P', chats: plain.chats, emit: () => {}, screenImage: 'SHOT1' });
+    const body = o.chats().at(-1);
+    assert.equal('tools' in body, false, 'a talk-only local brain never gets tools');
+    assert.equal(body.messages.some((m) => Array.isArray(m.images)), false, 'or a screen picture');
+  } finally {
+    await o.close();
+  }
+});
+
 test('agent: later turns carry the chat as text plus one line of the tools used', async () => {
   const o = await fakeOllama({ 'POST /api/chat': scripted(['ok']) });
   try {
@@ -1220,6 +1261,12 @@ test('the agent persona is short, honest about hack mode and carries the protoco
   assert.match(safe, /Working folder: C:\\Work/);
   assert.match(safe, /Prefers tea/);
   assert.match(safe, /Read a file before you edit it/);
+  assert.match(safe, /computer: take over/i);
+  assert.match(safe, /click_element/);
+  assert.match(safe, /left_click with coordinate \[x, y\]/);
+  assert.equal(/\bclick with coordinate/.test(safe), false, 'no made-up click action');
+  assert.match(safe, /top-left corner is the emergency stop/i);
+  assert.match(safe, /Use "actions" for several steps/i);
   assert.match(safe, /Read each tool result before the next step/);
   assert.match(safe, /batch independent reads or checks/i);
   assert.match(safe, /After you write or edit, verify with a read or a test/i);

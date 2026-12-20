@@ -343,7 +343,7 @@ export function localAgentPersona({ address = 'sir', memory = [], today = '', ha
   const A = address;
   const osName = OS_NAMES[platform] || String(platform || '');
   const shell = /^win/i.test(String(platform || '')) || /windows/i.test(osName) ? 'PowerShell' : 'Bash';
-  const look = vision ? 'Look with observe, read_text or a screenshot' : 'You read text only, so look with observe and read_text';
+  const look = vision ? 'observe, read_text or screenshot' : 'observe or read_text (you read text only)';
   const day = dateOnly(today);
   const lines = [
     `You are ULTRON, the personal AI system of the person using this PC. Address them as "${A}".`,
@@ -352,7 +352,7 @@ export function localAgentPersona({ address = 'sir', memory = [], today = '', ha
     'You act through tools:',
     `- shell: ${shell} commands, the quickest way to work with files, apps and settings.`,
     '- read, write, edit: text files. Relative paths start in the working folder.',
-    `- computer: ${A}'s real screen, mouse and keyboard. ${look}, then act. Use it only when no command does the job.`,
+    `- computer: take over ${A}'s PC: the real screen, mouse and keyboard. First ${look}, then act: click_element, click_text, left_click with coordinate [x, y] (right_click and double_click too), type, key ("ctrl+s"), scroll, focus_window. Use "actions" for several steps in one call, then look again. The mouse in the screen's top-left corner is the emergency stop. Use it to take over the computer, or when no command does the job.`,
     '- browser: your own web browser. To type in a page search box, call browser with action "type", text, and submit true; omit selector and ref if unsure.',
     '- generate_image: make a new picture from a text prompt (sir asks to generate, draw, make or create a pic or image). It saves the file, shows it in the chat and opens it in the browser panel. Write a clear English description; fix obvious spelling mistakes in product names.',
     '- find_image: find a real photo online and show it (sir asks to search or show a photo or picture). For pictures, NEVER type into Google Images with the browser.',
@@ -735,8 +735,9 @@ export function parseToolCalls(text, { knows = () => true } = {}) {
 // One reply from the local brain. Same chat bookkeeping as a Claude turn. With a
 // toolkit it works as an agent (runLocalAgent below); without one the request carries
 // the chat's text only and never a tools field.
-export async function runLocalTurn({ chat, text, shownText, settings, base = ollamaBase(), fetchFn = fetch, tune = {}, persona = '', chats, emit = () => {}, signal, toolkit = null, caps = null, maxSteps = AGENT_MAX_STEPS, now = new Date() }) {
-  if (toolkit) return runLocalAgent({ chat, text, shownText, settings, base, fetchFn, tune, persona, chats, emit, signal, toolkit, caps, maxSteps, now });
+export async function runLocalTurn({ chat, text, shownText, settings, base = ollamaBase(), fetchFn = fetch, tune = {}, persona = '', chats, emit = () => {}, signal, toolkit = null, caps = null, maxSteps = AGENT_MAX_STEPS, now = new Date(), screenImage = null }) {
+  // screenImage: a screen-watch picture (base64) for a vision model's first message; ignored without a vision toolkit.
+  if (toolkit) return runLocalAgent({ chat, text, shownText, settings, base, fetchFn, tune, persona, chats, emit, signal, toolkit, caps, maxSteps, now, screenImage });
   chat.messages.push({ role: 'user', text: String(shownText ?? text ?? ''), attachments: [], ts: Date.now() });
   chats.save(chat);
   const model = String(settings?.localModel || '');
@@ -1008,7 +1009,7 @@ const clock = (d) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_Y
 // One agent reply: ask the model, run the tools it calls, hand back the results, and
 // repeat until it answers in words or a limit is reached. The events and the saved
 // reply look like a Claude turn's (text and tool segments, usage, done, reply).
-async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, tune, persona, chats, emit, signal, toolkit, caps, maxSteps, now }) {
+async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, tune, persona, chats, emit, signal, toolkit, caps, maxSteps, now, screenImage = null }) {
   chat.messages.push({ role: 'user', text: String(shownText ?? text ?? ''), attachments: [], ts: Date.now() });
   chats.save(chat);
   const model = String(settings?.localModel || '');
@@ -1116,7 +1117,10 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
     if (!native) useProtocol();
     const history = agentHistoryOf(chat.messages.slice(0, -1));
     const past = new Set(history);
-    const messages = [system, ...history, { role: 'user', content: `${String(text ?? '')}\n\n(Time now: ${clock(now)} ET.)` }];
+    // A screen-watch picture from the top strip rides on this first message, for vision models only.
+    const first = { role: 'user', content: `${String(text ?? '')}\n\n(Time now: ${clock(now)} ET.)` };
+    if (typeof screenImage === 'string' && screenImage && toolkit.vision === true) first.images = [screenImage];
+    const messages = [system, ...history, first];
 
     // Room: when the prompt nears the context window, older results shrink to a line,
     // then the oldest chat messages go, then even the newest results are cut.

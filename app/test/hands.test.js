@@ -126,6 +126,7 @@ test('time limits: typing grows with the text; reading the screen and listing co
   assert.ok(long > 30_000, 'longer than the old flat 30 s');
   assert.ok(callTimeout('ocr') >= 30_000);
   assert.ok(callTimeout('uia', { timeoutMs: 20_000 }) > 20_000, 'more than the helper\'s own UI Automation limit');
+  assert.equal(callTimeout('window_frame', { mode: 'mini' }), 20_000, 'the strip resize waits for the window to move');
   assert.ok(callTimeout('cursor') <= 15_000);
 });
 

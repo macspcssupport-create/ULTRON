@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { readFileSync, existsSync, statSync, mkdirSync, accessSync, constants as fsConstants } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync, accessSync, constants as fsConstants } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import { join, resolve, extname, sep, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -217,6 +217,71 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
         })
       : null;
   try { computer?.prune?.(); } catch (e) { log(`screenshots prune: ${e.message}`); }
+  // Minimize strip: the app window shrinks to a slim always-on-top strip at the top of the
+  // screen (scripts/hands.ps1 window_frame). The layout before the switch is kept in a
+  // small file so the window can be put back exactly as it was, even after a restart.
+  const miniFile = join(paths.data, 'mini-window.json');
+  let miniOn = false;
+  const readMiniFile = () => {
+    try {
+      const v = JSON.parse(readFileSync(miniFile, 'utf8'));
+      return v && typeof v === 'object' ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const writeMiniFile = (value) => {
+    try {
+      writeFileSync(miniFile, JSON.stringify(value));
+    } catch (e) {
+      log(`mini window save: ${e.message}`);
+    }
+  };
+  const clearMiniFile = () => {
+    try {
+      rmSync(miniFile, { force: true });
+    } catch { /* already gone */ }
+  };
+  // Puts the window into the strip (mini: true) or back where it was (mini: false).
+  async function applyMini(on, chrome = null) {
+    if (!computer?.helper?.call) return { mini: on, applied: false, error: 'Shrinking to the top strip works on Windows only.' };
+    if (on) {
+      try {
+        // chrome = what the browser draws around the page (title bar, borders), in screen pixels.
+        const cw = Number.isFinite(chrome?.w) ? Math.max(0, Math.min(240, Math.round(chrome.w))) : 0;
+        const ch = Number.isFinite(chrome?.h) ? Math.max(0, Math.min(240, Math.round(chrome.h))) : 0;
+        const r = await computer.helper.call('window_frame', { mode: 'mini', title: 'ULTRON', width: 960, height: 64, top: 6, ...(cw || ch ? { chromeW: cw, chromeH: ch } : {}) });
+        miniOn = true;
+        writeMiniFile({ original: r?.original ?? null, at: Date.now() });
+        return { mini: true, applied: true, bounds: r?.bounds || null };
+      } catch (e) {
+        log(`mini strip on: ${e.message}`);
+        return { mini: false, applied: false, error: e.message };
+      }
+    }
+    const saved = readMiniFile();
+    try {
+      const r = await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(saved?.original ? { original: saved.original } : {}) });
+      miniOn = false;
+      clearMiniFile();
+      return { mini: false, applied: true, restored: r?.restored !== false, bounds: r?.bounds || null };
+    } catch (e) {
+      // Keep the snapshot and strip state: the window may still be clipped, so the user can try again
+      // (and closing the core will restore it).
+      log(`mini strip off: ${e.message}`);
+      return { mini: true, applied: false, error: e.message };
+    }
+  }
+  // A strip left behind when the core stopped without restoring it: put the window back.
+  if (computer?.helper?.call) {
+    const leftover = readMiniFile();
+    if (leftover) {
+      Promise.resolve()
+        .then(() => computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(leftover.original ? { original: leftover.original } : {}) }, 8000))
+        .catch((e) => log(`mini strip restore at start: ${e.message}`))
+        .finally(() => clearMiniFile());
+    }
+  }
   // Ultron's sandbox: Windows Sandbox where it has absolute control (Pro/Enterprise/Education).
   const sb = makeSandbox
     ? { availability: { available: true }, sandbox: makeSandbox() }
@@ -383,8 +448,34 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     return { caps, toolkit, persona };
   }
 
+  // A fresh look at sir's screen for a strip request: one picture, or the words on it
+  // for a text-only local model. Looking never moves the mouse or presses a key.
+  async function watchShot() {
+    if (!computer) return null;
+    try {
+      const shot = await computer.act('screenshot', {});
+      const bytes = readFileSync(shot.path);
+      if (!bytes.length || bytes.length > 8 * 1024 * 1024) return null;
+      const png = shot.mime === 'image/png' || /\.png$/i.test(String(shot.path));
+      return { name: png ? 'screen.png' : 'screen.jpg', type: png ? 'image/png' : 'image/jpeg', data: bytes.toString('base64') };
+    } catch (e) {
+      log(`screen watch: ${e.message}`);
+      return null;
+    }
+  }
+  async function watchWords() {
+    if (!computer) return '';
+    try {
+      const r = await computer.act('read_text', { all: true });
+      return (r.lines || []).map((l) => String(l.text || '').trim()).filter(Boolean).join('\n').slice(0, 1600);
+    } catch (e) {
+      log(`screen watch text: ${e.message}`);
+      return '';
+    }
+  }
+
   // One local reply: as an agent with kit (from localAgentKit), else talk only.
-  async function localTurn({ chat, text, shownText, s, emit, signal, kit = null, extraPersona = '' }) {
+  async function localTurn({ chat, text, shownText, s, emit, signal, kit = null, extraPersona = '', screenImage = null }) {
     digester.giveWay(); // Ollama answers one request at a time: a background digest waits, not sir
     const ls = await localState();
     const persona = kit ? kit.persona : localPersonaFor(s);
@@ -402,6 +493,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       signal,
       toolkit: kit?.toolkit || null,
       caps: kit?.caps || null,
+      screenImage: kit?.caps?.vision === true ? screenImage : null,
     });
   }
   let actualPort = port;
@@ -598,6 +690,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       usageToday: usage.day(localDate()),
       sandbox: sandboxView(),
       hands: Boolean(computer),
+      mini: miniOn,
     };
   }
 
@@ -719,6 +812,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     }
     if (!text.trim() && !attachments.length) throw new HttpError(400, 'Say something, sir.');
     const brain = chooseBrain({ settings: settings.get(), text, attachments, spentTodayUsd: spentToday(), force });
+    const watch = body.watch === true; // sent from the minimize strip: look at the screen for this request
     if (brain.kind === 'local' && attachments.length) throw new HttpError(400, "The local brain can't read attachments. Switch the Brain to Claude to send files or images.");
     const budgetLeftUsd = brain.kind === 'local' ? 0 : budgetLeft(); // the local brain is free
     if (attachments.length) validateAttachments(attachments); // bad files fail cleanly before a chat exists
@@ -749,16 +843,45 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
         const ac = new AbortController();
         active.set(chat.id, { query: { interrupt: () => ac.abort() }, abortController: ac });
         const kit = await localAgentKit({ chat, s, emit });
+        let localText = text;
+        let localShown = shownText;
+        let screenImage = null;
+        if (watch) {
+          if (kit?.caps?.vision) {
+            // A vision model sees the strip request's screen picture directly.
+            const shot = await watchShot();
+            localText = `${localText}\n\n(Screen watch from the top strip: look at my screen first. The picture shows it right now.)`;
+            if (shot) screenImage = shot.data;
+          } else {
+            // A text-only model (or tools off) gets the words on screen in the prompt.
+            const words = await watchWords();
+            localText = words
+              ? `${localText}\n\n(Screen watch from the top strip. Words on my screen right now:\n${words}\nLook at the screen with the computer tool to act on it.)`
+              : `${localText}\n\n(Screen watch from the top strip: look at my screen first with the computer tool.)`;
+          }
+          if (localShown === undefined) localShown = text; // the chat keeps sir's own words; the screen is context
+        }
         // The local brain has no session: it rereads the chat each time, so a fresh start's note rides along each time.
-        await localTurn({ chat, text, shownText, s, emit, signal: ac.signal, kit, extraPersona: chat.carry ? carryNote(chat.carry, s.address, { canOpen: Boolean(kit) }) : '' });
+        await localTurn({ chat, text: localText, shownText: localShown, s, emit, signal: ac.signal, kit, screenImage, extraPersona: chat.carry ? carryNote(chat.carry, s.address, { canOpen: Boolean(kit) }) : '' });
         return;
       }
       const recap = localRecap(chat.messages, s.address);
       const carry = chat.carry && !chat.carry.used ? carryNote(chat.carry, s.address) : '';
+      let turnText = [carry, recap, text].filter(Boolean).join('\n\n');
+      let turnShown = shownText;
+      if (watch) {
+        // Claude sees the screen as an image on this message (and can still use the computer tool).
+        const shot = await watchShot();
+        turnText = `${turnText}\n\n(Look at my screen first.)`;
+        if (shot) {
+          attachments.push(shot);
+          if (turnShown === undefined) turnShown = text;
+        }
+      }
       await runTurn({
         chat,
-        text: [carry, recap, text].filter(Boolean).join('\n\n'),
-        shownText: shownText ?? text,
+        text: turnText,
+        shownText: turnShown ?? text,
         brain,
         attachments,
         settings: s,
@@ -980,6 +1103,12 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       if (typeof on !== 'boolean') throw new HttpError(400, 'Say on: true or on: false.');
       applySettings({ hackMode: on });
       return json(res, 200, { hackMode: hackOn() });
+    }
+    if (m === 'POST' && p === '/api/mini') {
+      const { on, chrome } = await readBody(req);
+      if (typeof on !== 'boolean') throw new HttpError(400, 'Say on: true or on: false.');
+      const box = chrome && typeof chrome === 'object' ? { w: Number(chrome.w), h: Number(chrome.h) } : null;
+      return json(res, 200, await applyMini(on, box));
     }
     if (m === 'POST' && p === '/api/chats/fresh') {
       const { chatId } = await readBody(req);
@@ -1425,6 +1554,17 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     for (const sub of live) sub.res.end();
     live.clear();
     await browser.close().catch(() => {});
+    // A window left in the top strip goes back to its normal place before the helper stops.
+    if (computer?.helper?.call && (miniOn || existsSync(miniFile))) {
+      const saved = readMiniFile();
+      try {
+        await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(saved?.original ? { original: saved.original } : {}) }, 5000);
+        miniOn = false;
+        clearMiniFile();
+      } catch (e) {
+        log(`mini strip restore on close: ${e.message}`); // keep the snapshot for the next start
+      }
+    }
     computer?.helper?.stop?.();
     await new Promise((r) => {
       server.close(() => r());

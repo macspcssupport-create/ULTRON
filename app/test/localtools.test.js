@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { z } from 'zod';
 import { createLocalToolkit, guardFromHook, headTail, tidyPowerShell } from '../src/localtools.js';
+import { computerToolDefs } from '../src/tools.js';
 
 const WIN = process.platform === 'win32';
 const SHELL = WIN ? 'PowerShell' : 'Bash';
@@ -84,8 +85,16 @@ test('the toolkit offers shell, read, write and edit, plus what the registry has
   assert.equal(ultron.description.includes('computer('), false);
   assert.equal(ultron.description.includes('browser_'), false);
 
+  const comp = full.schemas.find((s) => s.function.name === 'computer').function;
+  assert.match(comp.description, /take over this PC/i);
+  assert.match(comp.description, /left_click with coordinate/);
+  assert.equal(/\bclick with coordinate/.test(comp.description), false, 'no made-up click action: the real one is left_click');
+  assert.match(comp.description, /actions: several steps/);
+  assert.equal(/screenshot \(the picture\)/.test(comp.description), false, 'a text-only model is not told to take pictures');
+
   const seeing = createLocalToolkit({ defs: fakeDefs(), cwd: tmpdir(), vision: true });
   assert.ok(seeing.schemas.find((s) => s.function.name === 'browser').function.parameters.properties.action.enum.includes('screenshot'));
+  assert.match(seeing.schemas.find((s) => s.function.name === 'computer').function.description, /screenshot \(the picture\)/);
   assert.equal(seeing.knows('shell'), true);
   assert.equal(seeing.knows('powershell'), true, 'an alias small models reach for');
   assert.equal(seeing.knows('ls'), true, 'list aliases reach the read tool');
@@ -550,6 +559,61 @@ test('computer: bad arguments come back as a compact parameter list', async () =
   const nope = createLocalToolkit({ defs: [], cwd: tmpdir() });
   const unknown = await nope.run('computer', { action: 'click' }, {});
   assert.match(unknown.output, /There is no tool "computer"\. Use one of: shell, read, write, edit\./);
+});
+
+test('computer: a batch of steps and JSON-text arguments reach the registry tool', async () => {
+  const calls = [];
+  const comp = {
+    name: 'computer',
+    description: 'computer tool',
+    inputSchema: {
+      action: z.enum(['screenshot', 'observe', 'click', 'type']).optional(),
+      actions: z.array(z.looseObject({ action: z.string() })).optional(),
+      coordinate: z.array(z.number()).optional(),
+      text: z.string().optional(),
+      look: z.enum(['none', 'text', 'image', 'auto']).optional(),
+    },
+    handler: async (args, extra) => {
+      calls.push({ args, extra });
+      return { content: [{ type: 'text', text: 'did a batch' }, { type: 'image', data: 'QUJD', mimeType: 'image/png' }] };
+    },
+  };
+  const seeing = createLocalToolkit({ defs: [comp], cwd: tmpdir(), vision: true });
+  const r = await seeing.run('computer', { actions: '[{"action":"click"},{"action":"type","text":"hello"}]', look: 'text' }, {});
+  assert.equal(r.canonical, 'mcp__ultron__computer');
+  assert.equal(r.isError, false);
+  assert.equal(r.output, 'did a batch');
+  assert.deepEqual(r.images, ['QUJD']);
+  assert.equal(r.input.actions.length, 2);
+  assert.deepEqual(r.input.actions.map((s) => s.action), ['click', 'type']);
+  assert.equal(r.input.actions[1].text, 'hello');
+  assert.equal(r.input.look, 'text');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args.actions.length, 2);
+
+  const blind = createLocalToolkit({ defs: [comp], cwd: tmpdir(), vision: false });
+  const r2 = await blind.run('mcp__ultron__computer', { action: 'click', coordinate: '[10, 20]' }, {});
+  assert.equal(r2.canonical, 'mcp__ultron__computer');
+  assert.deepEqual(r2.input, { action: 'click', coordinate: [10, 20] });
+  assert.equal('images' in r2, false);
+  assert.equal(r2.output, 'did a batch\n(The picture is shown to the user in the chat; this model reads text only.)');
+});
+
+test('the computer instructions name real actions that the real computer schema accepts', async () => {
+  const calls = [];
+  const realDefs = computerToolDefs({ computer: { act: async (action, args) => { calls.push({ action, args }); return {}; } }, vision: true });
+  const tk = createLocalToolkit({ defs: realDefs, cwd: tmpdir(), vision: true });
+  const comp = tk.schemas.find((s) => s.function.name === 'computer').function;
+  assert.ok(comp.parameters.properties.action.enum.includes('left_click'), 'left_click is a real action');
+  assert.equal(comp.parameters.properties.action.enum.includes('click'), false, 'plain click is not a real action');
+  assert.match(comp.description, /left_click with coordinate/);
+  assert.equal(/\bclick with coordinate/.test(comp.description), false, 'the description does not teach a made-up action');
+  const r = await tk.run('computer', { action: 'left_click', coordinate: [10, 20], look: 'none' }, {});
+  assert.equal(r.isError, false, r.output);
+  assert.equal(calls.length, 1, 'the click reached the computer');
+  assert.equal(calls[0].action, 'left_click');
+  assert.deepEqual(calls[0].args.coordinate, [10, 20]);
+  assert.match(r.output, /Done: left_click\./);
 });
 
 test('browser: actions map to browser_<action>, navigation to browser_nav', async () => {

@@ -324,12 +324,14 @@ function flatten(result, vision) {
 }
 
 function computerDescription(actions, vision) {
-  const base = 'The real screen, mouse and keyboard of this PC.';
+  const base = "Take over this PC: its real screen, mouse and keyboard. Look first, then act.";
   if (!actions.includes('observe')) {
-    return `${base} Take a screenshot first, then click with coordinate [x, y] from it. key: ctrl+s, alt+tab, Return. type sends text to the focused window.`;
+    return `${base} Take a screenshot first, then left_click with coordinate [x, y] from it (right_click and double_click too). key: ctrl+s, alt+tab, Return. type sends text to the focused window.`;
   }
-  const look = vision ? 'observe (UI elements with ids), read_text (words on screen), screenshot (the picture)' : 'observe (UI elements with ids), read_text (words on screen), windows';
-  return `${base} Look: ${look}. Act: click_element {element}, click_text {text}, type {text}, key {text: "ctrl+s"}, scroll, focus_window {window}. actions: several steps in order, one look at the end. look: "none" skips the look after acting.`;
+  const look = vision
+    ? 'observe (UI elements with ids), read_text (words on screen), screenshot (the picture), windows'
+    : 'observe (UI elements with ids), read_text (words on screen), windows';
+  return `${base} Look: ${look}. Act: click_element {element}, click_text {text}, left_click with coordinate [x, y] (right_click, double_click too), type {text}, key {text: "ctrl+s"}, scroll, focus_window {window}. actions: several steps in order, one look at the end. look: "none" skips the look after acting.`;
 }
 
 const fn = (name, description, properties, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });

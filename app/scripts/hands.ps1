@@ -30,6 +30,17 @@ public static class UltronHands
     struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
+    struct WINDOWPLACEMENT
+    {
+        public int length;
+        public int flags;
+        public int showCmd;
+        public POINT minPosition;
+        public POINT maxPosition;
+        public RECT normalPosition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -65,6 +76,30 @@ public static class UltronHands
     const uint KEYEVENTF_KEYUP = 0x0002;
     const uint KEYEVENTF_UNICODE = 0x0004;
     const int CORNER = 2;
+    const int GWL_STYLE = -16;
+    const int GWL_EXSTYLE = -20;
+    const int WS_CAPTION = 0x00C00000;
+    const int WS_THICKFRAME = 0x00040000;
+    const int WS_MINIMIZEBOX = 0x00020000;
+    const int WS_MAXIMIZEBOX = 0x00010000;
+    const int WS_SYSMENU = 0x00080000;
+    const int WS_MAXIMIZE = 0x01000000;
+    const int WS_VISIBLE = 0x10000000;
+    const int WS_POPUP = unchecked((int)0x80000000);
+    const int WS_EX_TOPMOST = 0x00000008;
+    const int WS_EX_TOOLWINDOW = 0x00000080;
+    const uint SWP_NOSIZE = 0x0001;
+    const uint SWP_NOMOVE = 0x0002;
+    const uint SWP_NOZORDER = 0x0004;
+    const uint SWP_NOACTIVATE = 0x0010;
+    const uint SWP_FRAMECHANGED = 0x0020;
+    const uint SWP_SHOWWINDOW = 0x0040;
+    const int SW_SHOWNORMAL = 1;
+    const int SW_SHOWMAXIMIZED = 3;
+    const int SW_RESTORE = 9;
+    const int SW_SHOW = 5;
+    static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
@@ -107,6 +142,10 @@ public static class UltronHands
     [DllImport("user32.dll")]
     static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")]
+    static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")]
+    static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")]
     static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
     [DllImport("user32.dll")]
     static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr lParam);
@@ -126,6 +165,22 @@ public static class UltronHands
     static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT value, int size);
     [DllImport("dwmapi.dll")]
     static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    static extern int SetWindowLong(IntPtr h, int index, int value);
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")]
+    static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT placement);
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT placement);
+    [DllImport("user32.dll")]
+    static extern bool IsZoomed(IntPtr h);
+    [DllImport("gdi32.dll")]
+    static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+    [DllImport("user32.dll")]
+    static extern int SetWindowRgn(IntPtr h, IntPtr region, bool redraw);
 
     public static void Init()
     {
@@ -554,6 +609,256 @@ public static class UltronHands
     {
         IntPtr fg = GetForegroundWindow();
         return fg == h || GetAncestor(fg, 3) == h; // GA_ROOTOWNER: a dialog of that window counts
+    }
+
+    // ---- The minimize strip: a slim, topmost bar for the ULTRON window ----
+
+    static IntPtr savedHwnd = IntPtr.Zero;
+    static int savedStyle;
+    static int savedExStyle;
+    static RECT savedRect;
+    static WINDOWPLACEMENT savedPlacement;
+    static bool savedValid = false;
+    static int miniLeft, miniTop, miniWidth, miniHeight;
+
+    static int FindScore(IntPtr h, string want)
+    {
+        if (!IsWindowVisible(h) || Cloaked(h)) return 0;
+        if ((GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return 0;
+        string t = Title(h).Trim();
+        if (t.Length == 0) return 0;
+        if (t.IndexOf("installer", StringComparison.OrdinalIgnoreCase) >= 0) return 0;
+        int score;
+        if (string.Equals(t, want, StringComparison.OrdinalIgnoreCase)) score = 100;
+        else if (t.StartsWith(want + " ", StringComparison.OrdinalIgnoreCase) || t.StartsWith(want + " -", StringComparison.OrdinalIgnoreCase)) score = 80;
+        else if (t.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) score = 40;
+        else return 0;
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        string p = ProcessName(pid).ToLowerInvariant();
+        if (p == "msedge" || p == "chrome" || p == "brave" || p == "firefox") score += 20;
+        return score;
+    }
+
+    // The ULTRON window: the one in front if it matches, else the best titled match
+    // (Edge and Chrome windows get priority over other programs).
+    static IntPtr FindUltron(string want)
+    {
+        if (string.IsNullOrEmpty(want)) want = "ULTRON";
+        IntPtr fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero && FindScore(fg, want) > 0) return fg;
+        IntPtr best = IntPtr.Zero;
+        int bestScore = 0;
+        EnumWindows(delegate(IntPtr h, IntPtr unused)
+        {
+            int s = FindScore(h, want);
+            if (s > bestScore) { bestScore = s; best = h; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    static WINDOWPLACEMENT Placement(IntPtr h)
+    {
+        WINDOWPLACEMENT p = new WINDOWPLACEMENT();
+        p.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+        GetWindowPlacement(h, ref p);
+        return p;
+    }
+
+    static string BoundsJson(int left, int top, int width, int height)
+    {
+        return "{\"left\":" + left + ",\"top\":" + top + ",\"width\":" + width + ",\"height\":" + height + "}";
+    }
+
+    public static string WindowMini(string title, int width, int height, int top, int chromeW, int chromeH)
+    {
+        IntPtr h = FindUltron(title);
+        if (h == IntPtr.Zero) throw new Exception("No ULTRON window found.");
+        if (!IsWindow(h)) throw new Exception("The ULTRON window has closed.");
+        int screenW = GetSystemMetrics(0), screenH = GetSystemMetrics(1);
+        if (width <= 0) width = Math.Min(960, Math.Max(320, screenW - 24));
+        width = Math.Max(200, Math.Min(width, screenW));
+        if (height <= 0) height = 64;
+        height = Math.Max(24, Math.Min(height, screenH));
+        top = Math.Max(0, Math.Min(top, Math.Max(0, screenH - height)));
+        int left = Math.Max(0, (screenW - width) / 2);
+
+        bool same = savedValid && savedHwnd == h && IsWindow(savedHwnd);
+        if (!same)
+        {
+            savedHwnd = h;
+            savedStyle = GetWindowLong(h, GWL_STYLE);
+            savedExStyle = GetWindowLong(h, GWL_EXSTYLE);
+            savedPlacement = Placement(h);
+            savedRect = Bounds(h);
+            savedValid = true;
+        }
+        if (IsIconic(h) || IsZoomed(h))
+        {
+            ShowWindowAsync(h, SW_RESTORE);
+            Thread.Sleep(80);
+        }
+        // What the browser draws around its page (title bar, borders), as measured by the page
+        // just before shrinking. Without it a browser app window keeps its own title bar in the strip.
+        int cw = Math.Max(0, chromeW), ch = Math.Max(0, chromeH);
+        RECT preOuter;
+        GetWindowRect(h, out preOuter);
+        RECT preClient = new RECT();
+        GetClientRect(h, out preClient);
+        int preClientW = preClient.Right - preClient.Left;
+        int preClientH = preClient.Bottom - preClient.Top;
+        SetWindowRgn(h, IntPtr.Zero, true);
+        int miniStyle = (savedStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE;
+        SetWindowLong(h, GWL_STYLE, miniStyle);
+        int regionX = 0, regionY = 0, regionW = width, regionH = height;
+        bool clipped = false;
+        if (cw > 0 || ch > 0)
+        {
+            // A browser app window draws its title bar inside the window, so the page cannot fill
+            // the requested strip size directly. Make the window larger by the measured browser
+            // overhead, then clip the window to the page area: only the strip shows, and clicks
+            // in the clipped part fall through to the windows below.
+            int sideBefore = Math.Max(0, ((preOuter.Right - preOuter.Left) - preClientW) / 2);
+            int bottomBefore = Math.Max(0, ((preOuter.Bottom - preOuter.Top) - preClientH));
+            int barH = Math.Max(0, ch - bottomBefore);
+            int side = cw >= 2 * sideBefore ? sideBefore : Math.Max(0, cw / 2);
+            int outerW = width + Math.Max(cw, 2 * side);
+            int outerH = height + Math.Max(ch, barH + bottomBefore);
+            int outerLeft = left - side;
+            int outerTop = top - barH;
+            SetWindowPos(h, HWND_TOPMOST, outerLeft, outerTop, outerW, outerH, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            RECT o;
+            GetWindowRect(h, out o);
+            RECT c = new RECT();
+            GetClientRect(h, out c);
+            POINT cOrg = new POINT();
+            cOrg.X = 0; cOrg.Y = 0;
+            ClientToScreen(h, ref cOrg);
+            int clientW = c.Right - c.Left;
+            int pageX = cOrg.X + Math.Max(0, (clientW - width) / 2);
+            int pageY = cOrg.Y + barH;
+            if (pageX < o.Left) pageX = o.Left;
+            if (pageY < o.Top) pageY = o.Top;
+            if (pageX + width > o.Right) pageX = Math.Max(o.Left, o.Right - width);
+            if (pageY + height > o.Bottom) pageY = Math.Max(o.Top, o.Bottom - height);
+            regionX = pageX - o.Left;
+            regionY = pageY - o.Top;
+            regionW = width;
+            regionH = height;
+            miniLeft = pageX; miniTop = pageY; miniWidth = width; miniHeight = height;
+            clipped = true;
+        }
+        else
+        {
+            SetWindowPos(h, HWND_TOPMOST, left, top, width, height, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            RECT actual = Bounds(h);
+            int actualW = actual.Right - actual.Left;
+            int actualH = actual.Bottom - actual.Top;
+            int visibleW = Math.Min(width, actualW);
+            int visibleH = Math.Min(height, actualH);
+            if (visibleW < 40 || visibleH < 16) { visibleW = width; visibleH = height; }
+            if (actual.Left != left || actual.Top != top) SetWindowPos(h, HWND_TOPMOST, left, top, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+            miniLeft = left; miniTop = top; miniWidth = visibleW; miniHeight = visibleH;
+            if (actualW > visibleW || actualH > visibleH)
+            {
+                regionW = visibleW;
+                regionH = visibleH;
+                clipped = true;
+            }
+        }
+        if (clipped)
+        {
+            // The hidden part of the window is not drawn, and clicks there pass through to the
+            // windows below.
+            IntPtr rgn = CreateRoundRectRgn(regionX, regionY, regionX + regionW + 1, regionY + regionH + 1, 16, 16);
+            SetWindowRgn(h, rgn, true);
+        }
+        else
+        {
+            try { int round = 2; DwmSetWindowAttribute(h, 33, ref round, 4); } catch (Exception) { }
+        }
+        SetForegroundWindow(h);
+        StringBuilder b = new StringBuilder();
+        b.Append("{\"ok\":true,\"mini\":true,\"hwnd\":").Append(h.ToInt64());
+        b.Append(",\"bounds\":").Append(BoundsJson(miniLeft, miniTop, miniWidth, miniHeight));
+        b.Append(",\"original\":{");
+        b.Append("\"left\":").Append(savedRect.Left).Append(",\"top\":").Append(savedRect.Top);
+        b.Append(",\"right\":").Append(savedRect.Right).Append(",\"bottom\":").Append(savedRect.Bottom);
+        b.Append(",\"style\":").Append(savedStyle).Append(",\"exStyle\":").Append(savedExStyle);
+        b.Append(",\"showCmd\":").Append(savedPlacement.showCmd);
+        b.Append(",\"normalLeft\":").Append(savedPlacement.normalPosition.Left);
+        b.Append(",\"normalTop\":").Append(savedPlacement.normalPosition.Top);
+        b.Append(",\"normalRight\":").Append(savedPlacement.normalPosition.Right);
+        b.Append(",\"normalBottom\":").Append(savedPlacement.normalPosition.Bottom);
+        b.Append("}}");
+        return b.ToString();
+    }
+
+    public static string WindowRestore(string title, bool hasOriginal, int left, int top, int right, int bottom, int style, int exStyle, int showCmd, int nl, int nt, int nr, int nb)
+    {
+        IntPtr h = IntPtr.Zero;
+        bool fromSaved = false;
+        if (savedValid && IsWindow(savedHwnd)) { h = savedHwnd; fromSaved = true; }
+        else if (hasOriginal)
+        {
+            h = FindUltron(title);
+            if (h == IntPtr.Zero) return "{\"ok\":true,\"mini\":false,\"restored\":false}";
+        }
+        else
+        {
+            return "{\"ok\":true,\"mini\":false,\"restored\":false}";
+        }
+        if (fromSaved)
+        {
+            left = savedRect.Left; top = savedRect.Top; right = savedRect.Right; bottom = savedRect.Bottom;
+            style = savedStyle; exStyle = savedExStyle;
+            showCmd = savedPlacement.showCmd;
+            nl = savedPlacement.normalPosition.Left; nt = savedPlacement.normalPosition.Top;
+            nr = savedPlacement.normalPosition.Right; nb = savedPlacement.normalPosition.Bottom;
+        }
+        bool wasTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+        bool wasMax = showCmd == SW_SHOWMAXIMIZED;
+        SetWindowRgn(h, IntPtr.Zero, true);
+        SetWindowLong(h, GWL_STYLE, style & ~WS_MAXIMIZE);
+        SetWindowLong(h, GWL_EXSTYLE, exStyle);
+        SetWindowPos(h, wasTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+        bool placed = false;
+        if (nr > nl && nb > nt)
+        {
+            WINDOWPLACEMENT p = new WINDOWPLACEMENT();
+            p.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+            p.flags = 0;
+            p.showCmd = wasMax ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+            p.minPosition.X = 0; p.minPosition.Y = 0;
+            p.maxPosition.X = 0; p.maxPosition.Y = 0;
+            p.normalPosition.Left = nl; p.normalPosition.Top = nt; p.normalPosition.Right = nr; p.normalPosition.Bottom = nb;
+            placed = SetWindowPlacement(h, ref p);
+        }
+        if (!placed)
+        {
+            int w = Math.Max(200, right - left), hh = Math.Max(120, bottom - top);
+            SetWindowPos(h, wasTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, left, top, w, hh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        }
+        ShowWindowAsync(h, wasMax ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+        SetForegroundWindow(h);
+        savedValid = false;
+        savedHwnd = IntPtr.Zero;
+        RECT r = Bounds(h);
+        return "{\"ok\":true,\"mini\":false,\"restored\":true,\"bounds\":" + BoundsJson(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) + "}";
+    }
+
+    public static string WindowState(string title)
+    {
+        bool tracked = savedValid && IsWindow(savedHwnd);
+        IntPtr h = tracked ? savedHwnd : FindUltron(title);
+        if (h == IntPtr.Zero) return "{\"ok\":true,\"mini\":false}";
+        if (tracked)
+        {
+            return "{\"ok\":true,\"mini\":true,\"hwnd\":" + h.ToInt64() + ",\"bounds\":" + BoundsJson(miniLeft, miniTop, miniWidth, miniHeight) + "}";
+        }
+        RECT r = Bounds(h);
+        return "{\"ok\":true,\"mini\":false,\"hwnd\":" + h.ToInt64() + ",\"bounds\":" + BoundsJson(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) + "}";
     }
 
     // ---- JSON for big answers (ConvertTo-Json is slow); pure ASCII so any console survives it ----
@@ -1105,6 +1410,42 @@ while ($true) {
       'focus_window' {
         $ok = [UltronHands]::FocusWindow([long]$a.hwnd)
         $raw = '{"ok":' + $(if ($ok) { 'true' } else { 'false' }) + ',"window":' + [UltronHands]::FocusJson() + '}'
+      }
+      'window_frame' {
+        $mode = [string](Get-Arg $a 'mode' 'state')
+        $title = [string](Get-Arg $a 'title' 'ULTRON')
+        if ($mode -eq 'mini') {
+          $w = [int](Get-Arg $a 'width' 0)
+          $h = [int](Get-Arg $a 'height' 0)
+          $t = [int](Get-Arg $a 'top' 6)
+          $cw = [int](Get-Arg $a 'chromeW' 0)
+          $ch = [int](Get-Arg $a 'chromeH' 0)
+          $raw = [UltronHands]::WindowMini($title, $w, $h, $t, $cw, $ch)
+        } elseif ($mode -eq 'restore') {
+          $o = Get-Arg $a 'original' $null
+          $has = $false
+          $oL = 0; $oT = 0; $oR = 0; $oB = 0; $oStyle = 0; $oEx = 0; $oShow = 1
+          $nL = 0; $nT = 0; $nR = 0; $nB = 0
+          if ($null -ne $o) {
+            $has = $true
+            $oL = [int](Get-Arg $o 'left' 0)
+            $oT = [int](Get-Arg $o 'top' 0)
+            $oR = [int](Get-Arg $o 'right' 0)
+            $oB = [int](Get-Arg $o 'bottom' 0)
+            $oStyle = [int](Get-Arg $o 'style' 0)
+            $oEx = [int](Get-Arg $o 'exStyle' 0)
+            $oShow = [int](Get-Arg $o 'showCmd' 1)
+            $nL = [int](Get-Arg $o 'normalLeft' 0)
+            $nT = [int](Get-Arg $o 'normalTop' 0)
+            $nR = [int](Get-Arg $o 'normalRight' 0)
+            $nB = [int](Get-Arg $o 'normalBottom' 0)
+          }
+          $raw = [UltronHands]::WindowRestore($title, $has, $oL, $oT, $oR, $oB, $oStyle, $oEx, $oShow, $nL, $nT, $nR, $nB)
+        } elseif ($mode -eq 'state') {
+          $raw = [UltronHands]::WindowState($title)
+        } else {
+          throw ('Unknown window_frame mode: ' + $mode)
+        }
       }
       'uia' { $raw = [UltronUia]::Observe([int](Get-Arg $a 'max' 60), [bool](Get-Arg $a 'all' $false), [int](Get-Arg $a 'timeoutMs' 12000)) }
       'ocr' { $raw = Invoke-Ocr $a }

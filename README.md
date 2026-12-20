@@ -1,20 +1,21 @@
 # ULTRON
 
 > [!TIP]
-> **Want to use ULTRON? [Download ULTRON-v8.8-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v8.8.0/ULTRON-v8.8-github.zip) (one click).**
+> **Want to use ULTRON? [Download ULTRON-v8.9-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v8.9.0/ULTRON-v8.9-github.zip) (one click).**
 >
-> This link downloads the ready-to-use ZIP at once; you do not need a GitHub account. You can also open [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) and click `ULTRON-v8.8-github.zip` under **Assets**. The files listed above this text are the source code; you do not need to download them one by one.
+> This link downloads the ready-to-use ZIP at once; you do not need a GitHub account. You can also open [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) and click `ULTRON-v8.9-github.zip` under **Assets**. The files listed above this text are the source code; you do not need to download them one by one.
 
 ULTRON is a personal AI assistant that runs on your own Windows PC. It has its own window, memory and tools, and it is powered by Claude through the Claude Agent SDK. You can talk to it, give it files or a task, and let it work with your files, the shell, the web, Ultron's own browser, and your mouse, keyboard and screen.
 
-This repository is the clean public copy of **v8.8.0**. It contains no chat history, settings, API keys, cookies or personal files. The first run starts with an empty data folder.
+This repository is the clean public copy of **v8.9.0**. It contains no chat history, settings, API keys, cookies or personal files. The first run starts with an empty data folder.
 
 > ULTRON can run commands and change files on your PC. Read [Safety](#safety) and [Data, privacy and uninstall](#data-privacy-and-uninstall) before you use it.
 
 ## Features
 
-- **Chat and two brains:** talk to Claude (Auto picks Haiku, Sonnet or Opus by the job; or pin a model), or use a free local model through [Ollama](https://ollama.com). When you pick **Local (Ollama)** in the Brain menu, ULTRON first scans this PC and shows the model recommended for it. You can install that model with one click, pick a model, and then switch. Voice input, spoken replies and a wake word are built in.
-- **Tools on your PC:** read, write and edit files; run PowerShell, Bash and Python; use Ultron's own private Edge browser; control the real mouse, keyboard and screen; use Windows Sandbox for risky jobs.
+- **Chat and two brains:** talk to Claude (Auto picks Haiku, Sonnet or Opus by the job; or pin a model), or use a free local model through [Ollama](https://ollama.com). When you pick **Local (Ollama)** in the Brain menu, ULTRON first scans this PC and shows the model recommended for it. You can install that model with one click, pick a model, and then switch. The local brain can take over your mouse, keyboard and screen too when **Let the local brain use tools** is on (the default). Voice input, spoken replies and a wake word are built in.
+- **Tools on your PC:** read, write and edit files; run PowerShell, Bash and Python; use Ultron's own private Edge browser; control the real mouse, keyboard and screen; use Windows Sandbox for risky jobs. The free local (Ollama) brain can take over the mouse, keyboard and screen in the same way when its tools are on (the default).
+- **Minimize strip:** click the minimize-to-strip button in the top bar or press `Ctrl+M`. The ULTRON window shrinks into a slim black strip that stays on top at the top center of the screen. Type a request in the strip (or use its mic). On every request from the strip, ULTRON watches your screen: it takes a fresh screenshot and gives it to the active brain (Claude or a local vision model gets the picture; a text-only local model gets the words on screen). The strip shows what it is doing and a one-line result, and **Allow** / **Deny** buttons appear in the strip when a command that cannot be undone needs your OK. Press `Ctrl+M` or the expand button to bring back the full window. The minimize strip needs Windows; on macOS and Linux the strip button says so and the window stays open.
 - **Memory and search:** long-term memory, learned skills, a Mind map of chats and notes, full-text search inside past messages, and "Fresh start" for long chats.
 - **Pictures and video:** make pictures or find photos, keep them in a Pictures tab with favorites and search, and edit video with ffmpeg.
 - **Chat tools:** pin and rename chats, copy a chat as Markdown, or save it as a `.md` file.
@@ -31,7 +32,7 @@ This repository is the clean public copy of **v8.8.0**. It contains no chat hist
 - **Smart App Control off (Windows 11 only):** if Windows 11 Smart App Control blocks `INSTALL ULTRON.bat`, turn it off as shown in Step 2. Windows 10 does not have this feature.
 - Optional: **Ollama** for the free local brain ([download](https://ollama.com/download)), **Microsoft Edge** for Ultron's browser, **ffmpeg** for video editing, and **Windows Sandbox** (Pro, Enterprise or Education with virtualization) for throwaway test runs.
 
-macOS and Linux have start scripts for development and the demo. Windows-only features (screen and mouse control, PowerShell helpers, Windows Sandbox, autostart) need Windows.
+macOS and Linux have start scripts for development and the demo. Windows-only features (screen and mouse control, the minimize strip, PowerShell helpers, Windows Sandbox, autostart) need Windows.
 
 ## Setup step by step (Windows)
 
@@ -39,10 +40,10 @@ Follow these steps in order. Steps 1 to 4 take about 5 to 10 minutes. Step 5 is 
 
 ### Step 1: Unzip the folder
 
-1. Download the ready-to-use ZIP with one click: [ULTRON-v8.8-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v8.8.0/ULTRON-v8.8-github.zip). It is also on the [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) page under **Assets**.
-2. Right-click the downloaded `ULTRON-v8.8-github.zip` file and click **Extract All…**.
-3. Pick a folder that can stay in place, for example `Documents`, and click **Extract**. The ZIP holds one folder, `ULTRON-v8.8-github`.
-4. Open the `ULTRON-v8.8-github` folder (the one that holds `INSTALL ULTRON.bat`) and check that it holds `INSTALL ULTRON.bat`, `START ULTRON.bat` and the `app` folder. Do not start ULTRON from inside the ZIP.
+1. Download the ready-to-use ZIP with one click: [ULTRON-v8.9-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v8.9.0/ULTRON-v8.9-github.zip). It is also on the [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) page under **Assets**.
+2. Right-click the downloaded `ULTRON-v8.9-github.zip` file and click **Extract All…**.
+3. Pick a folder that can stay in place, for example `Documents`, and click **Extract**. The ZIP holds one folder, `ULTRON-v8.9-github`.
+4. Open the `ULTRON-v8.9-github` folder (the one that holds `INSTALL ULTRON.bat`) and check that it holds `INSTALL ULTRON.bat`, `START ULTRON.bat` and the `app` folder. Do not start ULTRON from inside the ZIP.
 
 Keep the folder where it is after setup: the **ULTRON** shortcuts point to it. If you move the folder later, run `INSTALL ULTRON.bat` again.
 
@@ -106,6 +107,8 @@ Ollama runs AI models on your own PC. Replies from the local brain cost nothing 
 
 Tips: a 3B or 4B model is fastest on a PC without a graphics card. On a PC with a graphics card, a 7B or 8B model works better with tools. Ollama must run for the local brain to work. The local brain does not read attachments.
 
+With **Let the local brain use tools** on (**Settings > Local brain**, on by default), the local brain can also take over this PC: it moves the real mouse, types on the keyboard, reads the screen and uses the minimize strip, like Claude. A model with vision gets the strip's screenshot as a picture; a text-only model gets the words on screen. With HACK MODE off, it follows the same safety check, backups and activity log as Claude.
+
 ### If setup fails
 
 - **Smart App Control blocked `INSTALL ULTRON.bat` or a ULTRON file:** set Smart App Control to **Off** (Step 2), then try again.
@@ -148,8 +151,9 @@ On macOS and Linux, the helper scripts are:
 - **Spending:** set a daily spending limit in **Settings > Spending**. The top bar shows token use and cost.
 - **Work folder:** ULTRON builds projects in `Documents\Ultron Workspace` unless you set another folder in **Settings**.
 - **Right panel:** the **Ultron** tab holds tasks, memory, learned skills and the sandbox; the other tabs are **Pictures** and **Browser**.
-- **Local brain (optional):** install Ollama, then choose **Local (Ollama)** in the Brain menu. ULTRON scans this PC first and opens a **Local brain** dialog with the scan and the recommended model; install the recommended model or pick another, then switch. **Settings > Local brain** also shows the scan (**This PC: ...**), the recommended model and a **Test** button. See [Step 5](#step-5-optional-free-local-brain-with-ollama). Local replies cost nothing and stay on your PC.
-- **Shortcuts:** click **Shortcuts** in the sidebar or press `?` in the window for the full list.
+- **Local brain (optional):** install Ollama, then choose **Local (Ollama)** in the Brain menu. ULTRON scans this PC first and opens a **Local brain** dialog with the scan and the recommended model; install the recommended model or pick another, then switch. **Settings > Local brain** also shows the scan (**This PC: ...**), the recommended model and a **Test** button. See [Step 5](#step-5-optional-free-local-brain-with-ollama). Local replies cost nothing and stay on your PC. With its tools on (the default), the local brain can also take over the mouse, keyboard and screen like Claude.
+- **Minimize strip:** press `Ctrl+M` (or click the minimize button in the top bar) to shrink ULTRON into a slim black strip that stays on top of your screen. Every request from the strip takes a fresh look at your screen. Press `Ctrl+M` or the expand button to restore the window.
+- **Shortcuts:** click **Shortcuts** in the sidebar or press `?` in the window for the full list (`Ctrl+M` minimizes to the top strip).
 
 ## Data, privacy and uninstall
 
@@ -165,7 +169,7 @@ That folder holds your chats (one JSON file per chat plus `index.json` in `chats
 - **Console sign-in:** sign-in session files from the Anthropic Console flow are kept by the Claude engine in the `engine/` folder inside the ULTRON data folder. Protect and clear that folder too if you sign out or share the PC.
 - **What is sent to Anthropic:** your prompts, chat history needed for a reply, tool results, and attached files or screenshots go to Claude through the Claude Agent SDK. Anthropic bills your Console account for this use.
 - **Other online services:** web search sends your query to DuckDuckGo, Bing and Wikipedia; picture search and generation contact their image services; the optional wake word uses Edge's online speech service; Ultron's browser loads the sites you open.
-- **Local brain:** Ollama runs on your PC and does not send replies to Anthropic.
+- **Local brain:** Ollama runs on your PC and does not send replies to Anthropic. When the local brain is active, the screenshots that the minimize strip takes stay on this PC and go only to your local model.
 - **This repository:** contains source code, tests and sample/demo text only. It has no chats, settings, API keys, cookies or personal data.
 
 **Uninstall:** in Settings, switch off "Start Ultron's core when Windows starts" and click "Shut down Ultron". Then delete the ULTRON folder, the shortcuts, and the data folder (`%APPDATA%\Ultron` or `~/.ultron`). Delete the data folder only if you want to erase your chats, memory and settings too.
@@ -173,8 +177,9 @@ That folder holds your chats (one JSON file per chat plus `index.json` in `chats
 ## Safety
 
 - ULTRON has broad access to your PC and normally acts without asking. A short safety check pauses commands that cannot be undone (formatting drives, deleting whole system or user folders, turning off antivirus or the firewall, running code piped from the internet, sending password or key files online, changing ULTRON's own settings, shutting down). You can turn the check off in Settings, but it is there to protect you.
-- **HACK MODE** gives the brain full control with no safety check, no backups, no undo and no activity log. Turn it on only when you accept that risk.
-- When ULTRON controls your mouse and keyboard, push the mouse into the top-left corner of the screen (or press `Esc` in the window) to stop it.
+- **HACK MODE** gives the brain full control with no safety check, no backups, no undo and no activity log. Turn it on only when you accept that risk. HACK MODE applies in the minimize strip too.
+- **Minimize strip:** every request you send from the strip takes a screenshot of your screen and sends it to the active brain (Claude, or the local model running on this PC). The strip stays on top of other windows until you restore the window. With the safety check on, a command that cannot be undone shows **Allow** / **Deny** buttons in the strip.
+- When ULTRON controls your mouse and keyboard, push the mouse into the top-left corner of the screen (or press `Esc` in the window, or click **Stop**, also in the strip) to stop it.
 - During scheduled tasks and watcher runs nobody is there to approve a command, so flagged commands are refused.
 - The safety check is a net, not a guarantee. Keep backups of important files, check what ULTRON did, and do not give it secrets it does not need.
 
