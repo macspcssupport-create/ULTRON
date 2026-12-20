@@ -65,6 +65,7 @@ const queryFn = demo
   ? (await import('./test/support/mock-query.js')).mockQuery
   : (await import('@anthropic-ai/claude-agent-sdk')).query;
 
+let started = false;
 for (let port = basePort; port < basePort + 20; port += 1) {
   const running = await ping(port);
   if (running && isNewer(VERSION, running.version)) {
@@ -80,6 +81,7 @@ for (let port = basePort; port < basePort + 20; port += 1) {
   }
   try {
     const s = await startServer({ dataDir: defaultDataDir(), port, queryFn, onShutdown: () => process.exit(0), warmUp: true, demo });
+    started = true;
     const stop = () => {
       setTimeout(() => process.exit(0), 6000).unref(); // replies in progress get up to three seconds to be saved
       s.close().finally(() => process.exit(0));
@@ -95,4 +97,8 @@ for (let port = basePort; port < basePort + 20; port += 1) {
       process.exit(1);
     }
   }
+}
+if (!started) {
+  console.error(`ULTRON could not start: ports ${basePort} to ${basePort + 19} are all in use. Close the program using them and try again.`);
+  process.exit(1);
 }

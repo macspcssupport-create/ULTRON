@@ -175,8 +175,14 @@ function Stop-Core($Proc) {
     if ($Proc.HasExited) { return }
   } catch { return }
   Write-Step ('stopping pid ' + $Proc.Id)
-  & taskkill.exe /PID $Proc.Id /T /F 2>&1 | Out-Null
-  try { Stop-Process -Id $Proc.Id -Force -ErrorAction Stop } catch { }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    try { & taskkill.exe /PID $Proc.Id /T /F 2>&1 | Out-Null } catch { Write-Step ('taskkill failed: ' + $_.Exception.Message) }
+    try { Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue } catch { }
+  } finally {
+    $ErrorActionPreference = $prev
+  }
   try { [void]$Proc.WaitForExit(10000) } catch { }
 }
 
@@ -304,16 +310,21 @@ try {
   if (Wait-PortFree $portWait) { Write-Step ('port ' + $script:Port + ' is free') }
   else { Write-Step ('port ' + $script:Port + ' is still in use after ' + $portWait + ' s; going on') }
 
-  # 2. The new files.
-  $reason = Invoke-Mirror $source $script:Target
+  # 2. The new files. Any hard error here must still go to the rollback below.
+  $reason = $null
   $proc = $null
-  if (-not $reason) {
-    # 3. The new core.
-    $env:ULTRON_PORT = [string]$script:Port
-    if ($dataDir) { $env:ULTRON_DATA_DIR = $dataDir }
-    $proc = Start-Core
-    if ($proc) { $reason = Wait-Version $proc $script:Version $pingWait }
-    else { $reason = 'node did not start' }
+  try {
+    $reason = Invoke-Mirror $source $script:Target
+    if (-not $reason) {
+      # 3. The new core.
+      $env:ULTRON_PORT = [string]$script:Port
+      if ($dataDir) { $env:ULTRON_DATA_DIR = $dataDir }
+      $proc = Start-Core
+      if ($proc) { $reason = Wait-Version $proc $script:Version $pingWait }
+      else { $reason = 'node did not start' }
+    }
+  } catch {
+    $reason = 'updater error: ' + $_.Exception.Message
   }
 
   if (-not $reason) {
@@ -322,23 +333,27 @@ try {
   } else {
     # 4. Back to the old version.
     Write-Step ('the new version failed: ' + $reason + '; rolling back to v' + $script:From)
-    Stop-Core $proc
-    [void](Wait-PortFree $portWait)
-    $back = Invoke-Mirror $backup $script:Target
+    try { Stop-Core $proc } catch { Write-Step ('stop failed: ' + $_.Exception.Message) }
+    try { [void](Wait-PortFree $portWait) } catch { }
+    $back = $null
+    try { $back = Invoke-Mirror $backup $script:Target } catch { $back = 'updater error: ' + $_.Exception.Message }
     if ($back) {
       Write-Last 'failed' ($reason + '; then putting v' + $script:From + ' back failed too: ' + $back)
       $exitCode = 2
     } else {
       $env:ULTRON_PORT = [string]$script:Port
       if ($dataDir) { $env:ULTRON_DATA_DIR = $dataDir }
-      $old = Start-Core
+      $old = $null
+      try { $old = Start-Core } catch { $old = $null }
       $again = 'node did not start'
-      if ($old) { $again = Wait-Version $old $script:From $pingWait }
+      if ($old) {
+        try { $again = Wait-Version $old $script:From $pingWait } catch { $again = 'updater error: ' + $_.Exception.Message }
+      }
       if (-not $again) {
         Write-Last 'rolled-back' $reason
         $exitCode = 1
       } else {
-        Stop-Core $old
+        try { Stop-Core $old } catch { }
         Write-Last 'failed' ($reason + '; then v' + $script:From + ' did not come back either: ' + $again)
         $exitCode = 2
       }

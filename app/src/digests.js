@@ -146,7 +146,9 @@ export class DigestStore {
 
   #read() {
     const v = readJson(this.file, {});
-    return v && typeof v === 'object' && !Array.isArray(v) ? { chats: v.chats || {}, claude: v.claude || {} } : { chats: {}, claude: {} };
+    const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {}); // a damaged section is an empty one
+    const root = obj(v);
+    return { chats: obj(root.chats), claude: obj(root.claude) };
   }
 
   get(chatId) {
@@ -165,7 +167,7 @@ export class DigestStore {
   }
 
   claudeToday(day) {
-    return Number(this.#read().claude[day]) || 0;
+    return Math.max(0, Number(this.#read().claude[day]) || 0);
   }
 
   remove(chatId) {
@@ -178,7 +180,7 @@ export class DigestStore {
 
   countClaude(day) {
     const v = this.#read();
-    v.claude = { [day]: (Number(v.claude[day]) || 0) + 1 }; // only today is kept
+    v.claude = { [day]: Math.max(0, Number(v.claude[day]) || 0) + 1 }; // only today is kept
     writeJson(this.file, v);
   }
 }

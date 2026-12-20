@@ -46,8 +46,12 @@ function decodeBase64(a) {
   return { name, data, bytes: Buffer.from(data, 'base64') };
 }
 
+// Browser and Windows spellings of the same picture type.
+const MIME_ALIASES = { 'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg', 'image/x-png': 'image/png' };
+
 function imageTypeOf(rawType, name) {
-  const declared = String(rawType || '').split(';')[0].trim().toLowerCase();
+  const raw = String(rawType || '').split(';')[0].trim().toLowerCase();
+  const declared = MIME_ALIASES[raw] || raw;
   if (declared && declared !== 'application/octet-stream') return declared;
   return IMAGE_BY_EXT[extname(name).toLowerCase()] || declared || 'application/octet-stream';
 }

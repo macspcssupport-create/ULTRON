@@ -11,8 +11,8 @@ const MAX = 160;
 
 const firstLine = (s) => String(s ?? '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
 const fit = (s) => {
-  const one = firstLine(s);
-  return one.length > MAX ? `${one.slice(0, MAX - 1)}…` : one;
+  const one = [...firstLine(s)]; // code points, so an emoji is never cut in half
+  return one.length > MAX ? `${one.slice(0, MAX - 1).join('')}…` : one.join('');
 };
 
 // "mcp__ultron__schedule_task" -> "Schedule task"; "SomethingNew" -> "Something new".

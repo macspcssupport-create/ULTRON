@@ -352,19 +352,19 @@ export function localAgentPersona({ address = 'sir', memory = [], today = '', ha
     'You act through tools:',
     `- shell: ${shell} commands, the quickest way to work with files, apps and settings.`,
     '- read, write, edit: text files. Relative paths start in the working folder.',
-    `- computer: take over ${A}'s PC: the real screen, mouse and keyboard. First ${look}, then act: click_element, click_text, left_click with coordinate [x, y] (right_click and double_click too), type, key ("ctrl+s"), scroll, focus_window. type and key go to the focused window; window {name} focuses it first. Use "actions" for several steps in one call, then look again. The mouse in the screen's top-left corner is the emergency stop. Use it when no command does the job.`,
+    `- computer: take over ${A}'s PC: the real screen, mouse and keyboard. First ${look}, then act: click_element, click_text, left_click with coordinate [x, y], right_click, double_click, type, key ("ctrl+s"), scroll, focus_window. type and key go to the focused window (window {name} focuses it first). Use "actions" for several steps, then look again. The mouse in the screen's top-left corner is the emergency stop; use it when no command does the job.`,
     `- open: open a website in ${A}'s REAL browser (default, or app "chrome"/"edge"), or open an app or file (notepad, a document, a folder). For "open YouTube", "open Chrome", "open Discord", call open; never type a URL on screen.`,
-    "- browser: Ultron's OWN private browser (headless, not sir's browser and without their logins; sir sees it only in the Browser panel). To type in a page search box, call browser with action \"type\", text, and submit true; omit selector and ref if unsure. Read before type or click.",
-    '- generate_image: make a picture from a text prompt (generate, draw, make or create a pic or image). It shows in the chat and browser panel; write a clear English prompt and fix spelling mistakes in product names.',
+    "- browser: Ultron's OWN private browser (headless, not sir's browser, no logins; only in the Browser panel). To type in a page search box, call browser with action \"type\", text, and submit true; omit selector and ref if unsure. Read before type or click.",
+    '- generate_image: make a picture from a text prompt (generate, draw, make or create a pic or image). It shows in the chat and browser panel; write a clear English prompt and fix spelling mistakes in product names. ALWAYS call generate_image; never draw it as text, ASCII, SVG, HTML or code, or just describe it.',
     '- find_image: find a real photo online and show it (search or show a photo). NEVER type into Google Images with the browser.',
     '- web_search: quick web search (titles, links, snippets) for news, facts, prices and docs.',
     "- ultron: Ultron's own tools by name (memory, schedule, projects, sandbox).",
     '',
     'How to work:',
     '- Use tools for actions and real facts (files, apps, commands, web, time). For a plain question or advice, answer directly with what you know; do not call a tool for show.',
-    '- Before each call, decide the exact result you need and pick the simplest tool that gives it. Fill every required field with a real value; never use placeholders.',
+    '- Before each call, pick the simplest tool for the exact result you need. Fill every required field with a real value; never use placeholders.',
     '- For a multi-step job, make a short plan and batch independent reads or checks; keep going until every part is done.',
-    '- Read a file before you edit it, and copy its old text exactly. After you write or edit, verify with a read or a test before you say it is done; for other work, run the script, check the output or test the app.',
+    '- Read a file before you edit it, and copy its old text exactly. After you write or edit, verify with a read or a test before you say it is done; for other work, run it or check the output.',
     '- Read each tool result before the next step. If a call fails, read the error and fix the cause; never repeat the same call unchanged. If it is blocked or declined, stop and ask.',
     '- Finish every part of a multi-step job and check each one. If you cannot finish, say plainly what failed and what you tried.',
     '- Never claim you did something you did not do. Never invent results, paths, numbers, links or facts. Say a site or app opened only after the open call succeeded.',
@@ -644,7 +644,12 @@ function jsonValuesIn(s) {
   const text = stripFences(s);
   const whole = tryJson(text);
   if (whole !== undefined) return Array.isArray(whole) ? whole : [whole];
-  const values = [];
+  return jsonSpans(text).flatMap((sp) => (Array.isArray(sp.value) ? sp.value : [sp.value]));
+}
+
+// The same scan, with each value's place in the text so a call can be cut out of it.
+function jsonSpans(text) {
+  const spans = [];
   let i = 0;
   while (i < text.length) {
     const open = text[i];
@@ -681,10 +686,10 @@ function jsonValuesIn(s) {
       i += 1;
       continue;
     }
-    values.push(...(Array.isArray(parsed) ? parsed : [parsed]));
+    spans.push({ value: parsed, start: i, end: end + 1 });
     i = end + 1;
   }
-  return values;
+  return spans;
 }
 
 // A tool call in any of the shapes small models write: {name, arguments},
@@ -729,8 +734,58 @@ export function parseToolCalls(text, { knows = () => true } = {}) {
   const j = tryJson(stripFences(s));
   const list = Array.isArray(j) ? j : isObj(j) ? [j] : [];
   const found = list.map(callFrom).filter((c) => c && knows(c.name));
-  if (!found.length || found.length !== list.length) return { calls: [], bad: [], bare: false };
-  return { calls: found, bad: [], bare: true };
+  if (found.length && found.length === list.length) return { calls: found, bad: [], bare: true };
+
+  // A call written as JSON inside a code fence or after a short lead-in ("Sure! ..."):
+  // it must carry an explicit arguments/parameters/args/input object and name a real
+  // tool. An answer, a format or an example in words stays words.
+  const explicit = (o) => isObj(o) && [o.arguments, o.parameters, o.args, o.input].some(isObj);
+  const embedded = [];
+  const cuts = [];
+  const take = (vals) => {
+    if (!vals.length || !vals.every(explicit)) return false;
+    const cs = vals.map(callFrom).filter((c) => c && knows(c.name));
+    if (cs.length !== vals.length) return false;
+    embedded.push(...cs);
+    return true;
+  };
+  const fences = [...s.matchAll(/```[\w-]*[ \t]*\r?\n?([\s\S]*?)```/g)];
+  if (fences.length) {
+    for (const m of fences) {
+      const vals = jsonValuesIn(m[1]).filter(isObj);
+      // A plain fence (a prompt or ASCII art shown before the call) is not a failed
+      // call: take it out of the visible words and keep looking.
+      if (!vals.length) { cuts.push([m.index, m.index + m[0].length]); continue; }
+      if (!take(vals)) {
+        embedded.length = 0;
+        cuts.length = 0;
+        break;
+      }
+      cuts.push([m.index, m.index + m[0].length]);
+    }
+  } else {
+    for (const sp of jsonSpans(s)) {
+      const vals = (Array.isArray(sp.value) ? sp.value : [sp.value]).filter(isObj);
+      if (!take(vals)) {
+        embedded.length = 0;
+        cuts.length = 0;
+        break;
+      }
+      cuts.push([sp.start, sp.end]);
+    }
+  }
+  if (!embedded.length) return { calls: [], bad: [], bare: false };
+  let rest = '';
+  let at = 0;
+  for (const [a, b] of cuts) {
+    rest += s.slice(at, a);
+    at = b;
+  }
+  rest = (rest + s.slice(at)).trim();
+  if (rest.length > 80 || /\b(?:example|e\.g\.|for instance|format|syntax|template|sample|schema|like this|like so|for example|how to|call it|you can (?:write|call|send))\b/i.test(rest)) {
+    return { calls: [], bad: [], bare: false };
+  }
+  return { calls: embedded, bad: [], bare: false, rest: rest.replace(/\s+/g, ' ') };
 }
 
 // One reply from the local brain. Same chat bookkeeping as a Claude turn. With a
@@ -785,7 +840,7 @@ export async function runLocalTurn({ chat, text, shownText, settings, base = oll
       }
       return reply;
     }
-    const filter = thinkFilter();
+    const filter = tagFilter(['think', 'tool_call']);
     let finished = false;
     const onLine = (line) => {
       if (!line.trim()) return;
@@ -1036,10 +1091,14 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
   // Words that follow words from an earlier step start a new paragraph.
   const sayNew = (s) => say(reply.segments.at(-1)?.type === 'text' ? `\n\n${s}` : s);
 
-  // Streams one step's words to sir. Words that open like JSON or a code block are
-  // held until the step ends: they may be a tool call written as text, never shown.
-  const stepPrinter = () => {
-    let held = null;
+  // Streams one step's words to sir. A step that may be a call (JSON, a code fence, a
+  // <tool_call> tag) stops streaming at the marker and holds the rest until the step
+  // ends; while a picture is still missing the whole step is held, because a small
+  // model may type the picture out as text. Held text is dropped when the step is a
+  // tool call (or the typed drawing that gets nudged), and shown otherwise.
+  const stepPrinter = (holdAll = false) => {
+    let text = '';
+    let sent = 0;
     let begun = false;
     const put = (s) => {
       if (!s) return;
@@ -1049,17 +1108,38 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
         sayNew(s);
       }
     };
+    const triggerAt = () => {
+      for (let i = sent; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === '{' || ch === '[') return i;
+        if (ch === '`') {
+          let j = i;
+          while (j < text.length && text[j] === '`') j += 1;
+          if (j - i >= 3 || j === text.length) return i; // a code fence, or a backtick that may grow into one
+          i = j - 1;
+        } else if (ch === '<') {
+          if ('<tool_call>'.startsWith(text.slice(i, i + 11).toLowerCase())) return i; // the tag, or the start of one
+        }
+      }
+      return -1;
+    };
     return {
       add(s) {
         if (!s) return;
-        if (held === null && !begun && /^[{[`]/.test(s)) held = '';
-        if (held !== null) held += s;
-        else put(s);
+        text += s;
+        if (holdAll) return;
+        const at = triggerAt();
+        if (at >= 0) {
+          if (at > sent) { put(text.slice(sent, at)); sent = at; }
+          return;
+        }
+        if (text.length > sent) { put(text.slice(sent)); sent = text.length; }
       },
       end(drop) {
-        const h = held;
-        held = null;
-        if (h && !drop) put(h);
+        const left = drop ? '' : text.slice(sent);
+        text = '';
+        sent = 0;
+        if (left) put(left);
       },
     };
   };
@@ -1176,7 +1256,16 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
     let openAttempt = false; // an acting computer call succeeded, but opened nothing
     // Sir asked to open or launch something ("can you open youtube.com for me"), so a claim
     // that it opened must be backed by a call that can really open it.
-    const wantsOpen = /(?:^|\b(?:can you|could you|would you|will you|please|ultron)\b[\s,]+)\s*(?:open|launch|visit|go to)\b/i.test(String(text ?? '').trim());
+    const askText = String(text ?? '').trim();
+    const wantsOpen = /(?:^|[\s,;])(?:can you|could you|would you|will you|please|ultron|yo|bro|hey|pls|plz)?[\s,]*(?:[a-z]+\s+){0,2}(?:open|launch|visit|go to)\b/i.test(askText)
+      && !/\b(?:don'?t|do not|never|not|without|no need to)\b[^.!?\n]{0,20}\b(?:open|launch|visit|go to)\b/i.test(askText)
+      && !/^(?:how|what|why|when|where|which|who|does|do|did|is|are|can i|could i|should i|explain|tell me (?:about|how|what|why))\b/i.test(askText);
+    // Sir asked for a picture to be made (not a how-to or general question about pictures):
+    // a reply that only types or draws words must become a real generate_image call.
+    const imageQuestion = /^(?:how\b|what\b|why\b|when\b|where\b|which\b|who\b|whose\b|is\b|are\b|does\b|do\b|did\b|can i\b|could i\b|should i\b|explain\b|tell me (?:about|how|what|why)\b)/i.test(askText);
+    const wantsImage = !imageQuestion && /\b(?:generate|create|make|draw|paint|sketch|illustrate|design|render|produce|come up with)\b[^.!?\n]{0,60}\b(?:image|images|picture|pictures|pic|pics|photo|photos|drawing|illustration|artwork|art|poster|logo|wallpaper|portrait|painting|sketch|avatar|thumbnail)\b|\b(?:image|picture|pic|photo|drawing|illustration)\s+of\b|\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:a|an|the|my|some|this|that)\b/i.test(askText);
+    let imageDone = false; // generate_image or find_image succeeded
+    let imageNudges = 0; // times it was told to make the picture it only wrote about (twice a reply)
     let failure = null; // { name, safety } while the last tool step ended in an error
     let failStreak = 0; // failed tool calls in a row: a success resets it
     const failByName = new Map(); // tool name -> failed calls in this reply
@@ -1189,7 +1278,7 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
       if (native) body.tools = toolkit.schemas;
       if (thinkOff) body.think = false;
       const sent = rawTokens();
-      const printer = stepPrinter();
+      const printer = stepPrinter(wantsImage && !imageDone);
       const r = await askModel({ base, fetchFn, body, signal, onText: (s) => printer.add(s) });
       if (r.kind === 'http') {
         if (native && r.status === 400 && /does not support tools/i.test(r.message)) {
@@ -1231,10 +1320,14 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
       let calls = r.calls.map(callFrom).filter(Boolean);
       let bad = [];
       let bare = false;
+      let rest;
       // What it only thought about is not an order: a <tool_call> inside <think> never runs.
-      if (!calls.length) ({ calls, bad, bare } = parseToolCalls(withoutThinking(r.raw), { knows }));
-      printer.end(bare);
-      const visible = bare ? '' : visibleOf(r.raw);
+      if (!calls.length) ({ calls, bad, bare, rest } = parseToolCalls(withoutThinking(r.raw), { knows }));
+      const visible = bare ? '' : rest !== undefined ? rest : visibleOf(r.raw);
+      // A step that calls a tool shows only its lead-in words: raw JSON, fenced calls and
+      // (while a picture is still missing) typed drawings never land in the chat.
+      const typedPicture = wantsImage && !imageDone && !failure && imageNudges < 2 && steps < limit && Boolean(visible);
+      printer.end(calls.length > 0 || typedPicture);
       if (!calls.length && bad.length && steps < limit) {
         messages.push({ role: 'assistant', content: r.raw.trim() });
         const names = (toolkit.names || []).join(', ');
@@ -1244,7 +1337,20 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
       if (!calls.length) {
         if (!visible && !nudged && steps < limit && (results.length || r.raw.trim())) {
           nudged = true; // it went quiet after using tools, or only thought: ask once for the answer
-          messages.push({ role: 'user', content: results.length ? `Now tell ${A} in one or two sentences what you did or found.` : `You only thought about it. Now answer ${A} in words, or call the tool.` });
+          const quietAsk = results.length
+            ? `Now tell ${A} in one or two sentences what you did or found.`
+            : wantsImage && !imageDone
+              ? `You only thought about it. Make the picture now: call generate_image with a clear prompt (or find_image for a real photo), never draw it as text.`
+              : `You only thought about it. Now answer ${A} in words, or call the tool.`;
+          messages.push({ role: 'user', content: quietAsk });
+          continue;
+        }
+        if (wantsImage && !imageDone && !failure && imageNudges < 2 && steps < limit) {
+          imageNudges += 1; // asked for a picture but it only wrote words: make the picture for real
+          if (visible) messages.push({ role: 'assistant', content: visible });
+          messages.push({ role: 'user', content: native
+            ? `No picture has been made yet. Do not draw it as text, code, ASCII, SVG or HTML, and do not just describe it. Call generate_image with a clear prompt (or find_image for a real photo). If the tool fails, tell ${A} plainly what failed.`
+            : `No picture has been made yet. Do not draw it as text, code, ASCII, SVG or HTML, and do not just describe it. Call generate_image with one <tool_call> line, like <tool_call>{"name":"generate_image","arguments":{"prompt":"a red sports car on a mountain road"}}</tool_call>. If the tool fails, tell ${A} plainly what failed.` });
           continue;
         }
         if (pushes < 2 && steps < limit && announcesWork(visible)) {
@@ -1277,6 +1383,10 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
             ? `Nothing has opened yet: computer only typed or clicked, which cannot open a website or app. Call open with the target, like {"target":"youtube.com","app":"chrome"}. If it does not work, tell ${A} plainly what failed.`
             : `Nothing has opened yet: computer only typed or clicked, which cannot open a website or app. Call open with one <tool_call> line, like <tool_call>{"name":"open","arguments":{"target":"youtube.com","app":"chrome"}}</tool_call>. If it does not work, tell ${A} plainly what failed.` });
           continue;
+        }
+        if (!visible && !reply.segments.some((s) => s.type === 'text' && s.text.trim())) {
+          // It only thought, twice, and said nothing: leave a plain line, not an empty reply.
+          sayNew(`(${A}, the local brain gave no answer. Try again, or pick another model in Settings > Local brain.)`);
         }
         ended = true;
         break;
@@ -1330,6 +1440,7 @@ async function runLocalAgent({ chat, text, shownText, settings, base, fetchFn, t
           const short = name.replace(/^mcp__ultron__/i, '').toLowerCase();
           const input = res.input || call.args || {};
           const act = String(input.action ?? call.args?.action ?? '').toLowerCase();
+          if (PICTURE_TOOL.test(name)) imageDone = true;
           if (short === 'open' || short === 'browser_open' || (short === 'browser' && act === 'open')) openDone = true;
           else if ((short === 'powershell' || short === 'bash' || short === 'shell') && OPENS_STUFF.test(String(input.command ?? call.args?.command ?? ''))) openDone = true;
           else if (short === 'computer') {

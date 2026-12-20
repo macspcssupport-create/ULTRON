@@ -21,9 +21,17 @@ function Install-WithWinget([string]$Id, [string]$Name) {
   Say ('Installing ' + $Name + ' (Windows may ask you to allow it)...')
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
-  try { & winget install -e --id $Id --accept-source-agreements --accept-package-agreements --silent | Out-Host } finally { $ErrorActionPreference = $prev }
+  $code = 1
+  try {
+    & winget install -e --id $Id --accept-source-agreements --accept-package-agreements --silent | Out-Host
+    $code = $LASTEXITCODE
+  } catch {
+    $code = 1
+  } finally {
+    $ErrorActionPreference = $prev
+  }
   Refresh-Path
-  return $true
+  return ($code -eq 0)
 }
 
 function Node-Major {
@@ -40,14 +48,14 @@ try {
 
   # Files from a downloaded zip carry a "from the internet" mark; clear it so
   # Windows stops asking about each one.
-  Get-ChildItem -Path $Root -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+  Get-ChildItem -Path $Root -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 
   Step 'Checking Node.js'
   Refresh-Path
   if ((Has 'node') -and ((Node-Major) -ge 20)) {
     Say ('Node.js ' + (& node -v) + ' found.') 'Green'
   } else {
-    $ok = Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js LTS'
+    $null = Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js LTS'
     if (-not (Has 'node')) {
       $nodeDir = Join-Path $env:ProgramFiles 'nodejs'
       if (Test-Path (Join-Path $nodeDir 'node.exe')) { $env:Path = $nodeDir + ';' + $env:Path }
@@ -65,14 +73,20 @@ try {
   if ((Has 'git') -or (Test-Path (Join-Path $env:ProgramFiles 'Git\bin\bash.exe'))) {
     Say 'Git found.' 'Green'
   } else {
-    if (-not (Install-WithWinget 'Git.Git' 'Git for Windows')) { Say 'Skipped: winget is missing. Ultron will use PowerShell only.' 'Yellow' }
+    if (-not (Install-WithWinget 'Git.Git' 'Git for Windows')) {
+      if ($HasWinget) { Say 'Skipped: Git could not be installed automatically. Ultron will use PowerShell only.' 'Yellow' }
+      else { Say 'Skipped: winget is missing. Ultron will use PowerShell only.' 'Yellow' }
+    }
   }
 
   Step 'Checking ffmpeg (for video editing)'
   if (Has 'ffmpeg') {
     Say 'ffmpeg found.' 'Green'
   } else {
-    if (-not (Install-WithWinget 'Gyan.FFmpeg' 'ffmpeg')) { Say 'Skipped: winget is missing. Ultron can install ffmpeg later when you ask for a video edit.' 'Yellow' }
+    if (-not (Install-WithWinget 'Gyan.FFmpeg' 'ffmpeg')) {
+      if ($HasWinget) { Say 'Skipped: ffmpeg could not be installed automatically. Ultron can install ffmpeg later when you ask for a video edit.' 'Yellow' }
+      else { Say 'Skipped: winget is missing. Ultron can install ffmpeg later when you ask for a video edit.' 'Yellow' }
+    }
   }
 
   Step "Checking Windows Sandbox (Ultron's throwaway mini-Windows)"

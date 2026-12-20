@@ -22,7 +22,8 @@ const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q
 export function cleanSearchQuery(query) {
   const s = String(query ?? '').replace(/\s+/g, ' ').trim();
   if (!s) throw new Error('Say what to search for.');
-  return s.length > MAX_QUERY ? s.slice(0, MAX_QUERY).trim() : s;
+  const chars = [...s]; // count code points, so an emoji is never cut in half
+  return chars.length > MAX_QUERY ? chars.slice(0, MAX_QUERY).join('').trim() : s;
 }
 
 // Common named HTML entities (titles and snippets carry accents, dashes, quotes).
@@ -65,7 +66,8 @@ function plainText(html) {
 
 const clip = (s, max) => {
   const t = String(s ?? '').trim();
-  return t.length > max ? `${t.slice(0, max - 1).trim()}…` : t;
+  const chars = [...t]; // code points: an emoji at the cut is kept whole, never a lone half
+  return chars.length > max ? `${chars.slice(0, max - 1).join('').trim()}…` : t;
 };
 
 // Only a link the user can open on the public web: http(s), no local files or scripts.
@@ -469,10 +471,12 @@ function shortReason(e, t, parent) {
   return (msg || 'network error').slice(0, 120);
 }
 
-// These engines only ever talk to their own hosts; a redirect away from them is refused.
+// These engines only ever talk to their own hosts over https; anything else is refused.
+const BOT_CHECK = /(?:bots use DuckDuckGo|anomaly|not a robot|unusual traffic|captcha)/i;
+
 function allowedSearchUrl(raw) {
   const u = webUrl(raw);
-  if (!u) return null;
+  if (!u || u.protocol !== 'https:') return null;
   if (!/^(?:[a-z0-9-]+\.)*(?:bing\.com|duckduckgo\.com|wikipedia\.org)$/i.test(u.hostname)) return null;
   return u;
 }
@@ -557,13 +561,16 @@ export async function searchWeb({ query, fetchFn = fetch, signal, timeoutMs = DE
   const stop = () => signal?.aborted;
   const failed = { 'DuckDuckGo Lite': '', Bing: '', Wikipedia: '', DuckDuckGo: '', 'DuckDuckGo Instant': '' };
 
+  let started = 0;
   const tryEngine = async (name, key, run) => {
     if (stop()) throw new Error('Stopped.');
     const remaining = left();
-    if (remaining <= 0) {
+    // A later engine is not started with a few milliseconds left: it could only fail.
+    if (remaining <= 0 || (started > 0 && remaining < 250)) {
       failed[key] = failed[key] || 'no time left';
       return null;
     }
+    started += 1;
     try {
       const found = await run(Math.min(remaining, 9000));
       if (stop()) throw new Error('Stopped.');
@@ -585,7 +592,10 @@ export async function searchWeb({ query, fetchFn = fetch, signal, timeoutMs = DE
       timeoutMs: ms,
       signal,
     });
-    return parseDuckDuckGoLite(html);
+    const results = parseDuckDuckGoLite(html);
+    // Only an empty page with bot-check words is a refusal; a real result about captchas is not.
+    if (!results.length && BOT_CHECK.test(html)) throw new Error('the engine refused the request (bot check)');
+    return results;
   });
   if (lite) return { engine: 'duckduckgo-lite', query: clean, results: lite };
 
@@ -653,7 +663,9 @@ export async function searchWeb({ query, fetchFn = fetch, signal, timeoutMs = DE
       timeoutMs: ms,
       signal,
     });
-    return parseDuckDuckGoResults(html);
+    const results = parseDuckDuckGoResults(html);
+    if (!results.length && BOT_CHECK.test(html)) throw new Error('the engine refused the request (bot check)');
+    return results;
   });
   if (ddg) return { engine: 'duckduckgo', query: clean, results: ddg };
 

@@ -83,13 +83,14 @@ const VK = {
 export function parseKeys(combo) {
   const parts = String(combo ?? '').split('+').map((p) => p.trim()).filter(Boolean);
   if (!parts.length) throw new Error('Unknown key: give keys like ctrl+s or Return');
-  return parts.map((raw) => {
+  return parts.flatMap((raw) => {
     const k = raw.toLowerCase();
-    if (Object.hasOwn(VK, k)) return VK[k]; // own keys only: 'constructor' is not a key
-    if (/^[a-z]$/.test(k)) return k.toUpperCase().charCodeAt(0);
-    if (/^[0-9]$/.test(k)) return k.charCodeAt(0);
+    if (k === 'plus') return [VK.shift, VK.equal]; // '+' is Shift with the '=' key
+    if (Object.hasOwn(VK, k)) return [VK[k]]; // own keys only: 'constructor' is not a key
+    if (/^[a-z]$/.test(k)) return [k.toUpperCase().charCodeAt(0)];
+    if (/^[0-9]$/.test(k)) return [k.charCodeAt(0)];
     const f = k.match(/^f([1-9]|1[0-9]|2[0-4])$/);
-    if (f) return 0x6f + Number(f[1]);
+    if (f) return [0x6f + Number(f[1])];
     throw new Error(`Unknown key "${raw}"`);
   });
 }
@@ -351,6 +352,7 @@ export class Computer {
       focused = (await this.#focusWindow({ window: p.window })).focused;
       this.#forgetLook();
     }
+    if (focused) await this.#emergencyStop(); // sir's corner still wins after a window switch
     this.#forgetLook();
     let result;
     try {
@@ -418,8 +420,11 @@ export class Computer {
       case 'left_click_drag':
         await this.#moveTo(p.start_coordinate);
         await this.helper.call('down', { button: 'left' });
-        await this.#moveTo(p.coordinate);
-        await this.helper.call('up', { button: 'left' });
+        try {
+          await this.#moveTo(p.coordinate);
+        } finally {
+          await this.helper.call('up', { button: 'left' }); // never leave the button held
+        }
         return null;
       case 'scroll': {
         if (hasElement(p) || p.coordinate) await this.#aim(p, { required: true });
@@ -428,9 +433,12 @@ export class Computer {
         await this.helper.call('wheel', { dx: d === 'right' ? n : d === 'left' ? -n : 0, dy: d === 'up' ? n : d === 'down' ? -n : 0 });
         return null;
       }
-      case 'type':
-        await this.helper.call('text', { text: String(p.text ?? '') });
+      case 'type': {
+        const text = String(p.text ?? '');
+        if (!text) throw new Error('Give text to type.');
+        await this.helper.call('text', { text });
         return null;
+      }
       case 'key':
         await this.helper.call('keys', { vks: parseKeys(p.text) });
         return null;
@@ -572,7 +580,10 @@ export class Computer {
     const pos = await this.helper.call('cursor');
     const p = this.primary || { left: 0, top: 0 };
     const inCorner = pos.x <= p.left + CORNER && pos.y <= p.top + CORNER;
-    const ultronPutItThere = this.lastSet && Math.abs(this.lastSet.x - pos.x) <= 1 && Math.abs(this.lastSet.y - pos.y) <= 1;
+    // Only a move Ultron just made explains a corner cursor: a move from long ago does not
+    // disarm the stop when sir pushes the mouse into the corner later.
+    const recent = Number.isFinite(this.lastSetAt) && Date.now() - this.lastSetAt < 2000;
+    const ultronPutItThere = recent && this.lastSet && Math.abs(this.lastSet.x - pos.x) <= 1 && Math.abs(this.lastSet.y - pos.y) <= 1;
     if (inCorner && !ultronPutItThere) throw new Error(STOPPED);
   }
 
@@ -589,6 +600,7 @@ export class Computer {
   async #moveToPoint(pt) {
     await this.helper.call('move', { x: pt.x, y: pt.y, smooth: true });
     this.lastSet = pt;
+    this.lastSetAt = Date.now();
   }
 
   // Puts the cursor on the target: an element from observe, or a point on the latest

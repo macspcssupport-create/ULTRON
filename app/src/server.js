@@ -198,6 +198,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
 
   // Live channel: browser frames and state, pushed to every open Ultron window.
   const live = new Set();
+  let viewerOn = false; // the browser frame viewer is attached (one for all live windows)
   const broadcast = (ev) => {
     const line = `${JSON.stringify(ev)}\n`;
     for (const sub of live) {
@@ -336,10 +337,11 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   if (computer?.helper?.call) {
     const leftover = readMiniFile();
     if (leftover) {
-      Promise.resolve()
-        .then(() => computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(leftover.original ? { original: leftover.original } : {}) }, 8000))
-        .catch((e) => log(`mini strip restore at start: ${e.message}`))
-        .finally(() => clearMiniFile());
+      // Through the same line as every other window move, and the snapshot is cleared
+      // only when the restore really worked (a failure keeps it for the next try or close).
+      const run = miniQueue.then(() => computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(leftover.original ? { original: leftover.original } : {}) }, 8000));
+      miniQueue = run.then(() => {}, () => {});
+      run.then(() => clearMiniFile()).catch((e) => log(`mini strip restore at start: ${e.message}`));
     }
   }
   // Ultron's sandbox: Windows Sandbox where it has absolute control (Pro/Enterprise/Education).
@@ -527,6 +529,8 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   async function watchWords() {
     if (!computer) return '';
     try {
+      // Every screen: in strip mode the window in front is the strip itself, so only
+      // the other screens show what sir is working on.
       const r = await computer.act('read_text', { all: true });
       return (r.lines || []).map((l) => String(l.text || '').trim()).filter(Boolean).join('\n').slice(0, 1600);
     } catch (e) {
@@ -637,22 +641,36 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     return new Promise((ok, bad) => {
       const chunks = [];
       let size = 0;
+      let tooBig = false;
+      let settled = false;
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        bad(err);
+      };
       req.on('data', (c) => {
+        if (tooBig) return; // keep draining so the 413 answer can still be sent
         size += c.length;
         if (size > MAX_BODY) {
-          bad(new HttpError(413, 'That message is too large (30 MB max).'));
-          req.destroy();
+          tooBig = true;
+          chunks.length = 0;
+          fail(new HttpError(413, 'That message is too large (30 MB max).'));
         } else chunks.push(c);
       });
       req.on('end', () => {
+        if (tooBig || settled) return;
+        settled = true;
         if (!chunks.length) return ok({});
         try {
-          ok(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          // Every endpoint expects a JSON object; null, arrays and plain values are bad input.
+          if (!body || typeof body !== 'object' || Array.isArray(body)) { bad(new HttpError(400, 'Bad JSON')); return; }
+          ok(body);
         } catch {
           bad(new HttpError(400, 'Bad JSON'));
         }
       });
-      req.on('error', bad);
+      req.on('error', (e) => fail(e));
     });
   }
 
@@ -759,15 +777,16 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   // HACK MODE switch reaches every open window.
   function applySettings(patch) {
     const before = settings.get();
-    if (typeof patch?.workDir === 'string' && patch.workDir.trim() !== before.workDir) {
+    const view = settings.update(patch); // validates first: a bad value creates no folder
+    const now = settings.get();
+    if (now.workDir !== before.workDir) {
       try {
-        mkdirSync(patch.workDir.trim(), { recursive: true });
+        mkdirSync(now.workDir, { recursive: true });
       } catch (e) {
+        try { settings.update(before); } catch { /* keep the old settings in memory */ }
         throw new HttpError(400, `Can't use that work folder: ${e.message}`);
       }
     }
-    const view = settings.update(patch);
-    const now = settings.get();
     if (now.screenDetail !== before.screenDetail) computer?.setDetail?.(now.screenDetail);
     if (now.hackMode !== before.hackMode) {
       log(`HACK MODE ${now.hackMode ? 'on' : 'off'}`);
@@ -915,7 +934,9 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
           if (kit?.caps?.vision) {
             // A vision model sees the strip request's screen picture directly.
             const shot = await watchShot();
-            localText = `${localText}\n\n(Screen watch from the top strip: look at my screen first. The picture shows it right now.)`;
+            localText = shot
+              ? `${localText}\n\n(Screen watch from the top strip: look at my screen first. The picture shows it right now.)`
+              : `${localText}\n\n(Screen watch from the top strip: the screen picture could not be taken. Look at the screen with the computer tool.)`;
             if (shot) screenImage = shot.data;
           } else {
             // A text-only model (or tools off) gets the words on screen in the prompt.
@@ -1183,6 +1204,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       const { chatId } = await readBody(req);
       const old = chats.get(String(chatId || ''));
       if (!old) throw new HttpError(404, 'That chat no longer exists.');
+      if (active.has(old.id)) throw new HttpError(409, 'Wait until Ultron finishes in this chat.');
       const have = digestStore.get(old.id);
       const current = have && have.updatedAt === old.updatedAt && have.by !== 'extract';
       const mode = settings.get().digests;
@@ -1262,15 +1284,37 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     if (m === 'GET' && p === '/api/live') {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       const sub = { res, busy: false };
-      live.add(sub);
-      res.write(`${JSON.stringify({ type: 'hello', browser: await browser.state(), hack: hackOn() })}\n`);
-      if (live.size === 1) await browser.addViewer(frameViewer).catch((e) => log(`live view: ${e.message}`));
-      const ping = setInterval(() => { if (!res.destroyed) res.write('{"type":"ping"}\n'); }, 25000);
-      req.on('close', () => {
+      // The cleanup is attached before any await, so a quick close never leaves a dead
+      // subscriber or a ping timer behind.
+      let done = false;
+      const cleanup = () => {
+        if (done) return;
+        done = true;
         clearInterval(ping);
         live.delete(sub);
-        if (!live.size) browser.removeViewer(frameViewer);
-      });
+        if (!live.size) {
+          viewerOn = false;
+          browser.removeViewer(frameViewer);
+        }
+      };
+      const ping = setInterval(() => { if (!res.destroyed) res.write('{"type":"ping"}\n'); }, 25000);
+      ping.unref?.();
+      sub.cleanup = cleanup;
+      res.on('close', cleanup);
+      req.on('close', cleanup);
+      live.add(sub);
+      try {
+        res.write(`${JSON.stringify({ type: 'hello', browser: await browser.state(), hack: hackOn() })}\n`);
+        // Two windows can connect at the same moment: attach while any window is live
+        // and no viewer is attached yet.
+        if (live.size && !viewerOn) {
+          viewerOn = true;
+          await browser.addViewer(frameViewer).catch((e) => { viewerOn = false; log(`live view: ${e.message}`); });
+        }
+      } catch (e) {
+        log(`live: ${e.message}`);
+      }
+      if (res.destroyed || res.writableEnded || !live.size) cleanup();
       return undefined;
     }
     if (m === 'GET' && p === '/api/browser/state') return json(res, 200, await browser.state());
@@ -1446,6 +1490,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     }
     if (m === 'POST' && p === '/api/schedule/run') {
       const { id } = await readBody(req);
+      if (demo) throw new HttpError(400, 'Demo mode never runs scheduled tasks.');
       if (!scheduler.find(String(id || ''))) throw new HttpError(404, 'There is no scheduled task by that name.');
       if (scheduler.busy) throw new HttpError(409, 'Ultron is busy with another scheduled task. Try again in a minute.');
       scheduler.runNow(String(id)).catch((e) => log(`run now: ${e.message}`));
@@ -1482,7 +1527,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     if (m === 'POST' && p === '/api/open-folder') {
       const { which } = await readBody(req);
       const map = { data: paths.data, screenshots: paths.screenshots, uploads: paths.uploads, logs: paths.logs, images: paths.images };
-      if (!map[which]) throw new HttpError(400, 'Unknown folder');
+      if (typeof which !== 'string' || !Object.hasOwn(map, which)) throw new HttpError(400, 'Unknown folder');
       openFolderFn(map[which]);
       return json(res, 200, { opened: map[which] });
     }
@@ -1592,8 +1637,9 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   const url = `http://127.0.0.1:${actualPort}/`;
   log(`ULTRON ${VERSION} online at ${url} (data: ${paths.data})`);
 
-  if (schedulerEveryMs) scheduler.start(schedulerEveryMs);
-  if (watcherEveryMs) watchers.start(watcherEveryMs);
+  // Demo mode shares sir's data folder: its scripted engine never starts real work.
+  if (schedulerEveryMs && !demo) scheduler.start(schedulerEveryMs);
+  if (watcherEveryMs && !demo) watchers.start(watcherEveryMs);
   if (digestEveryMs && !demo) digester.start();
 
   // Back from a self-update (or a rollback): tell sir once how it went. The window
@@ -1620,7 +1666,10 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       await new Promise((r) => { setTimeout(r, 50); });
       if (Date.now() > end - 2000) for (const t of active.values()) t.abortController?.abort();
     }
-    for (const sub of live) sub.res.end();
+    for (const sub of live) {
+      try { sub.cleanup?.(); } catch { /* already cleaned up */ }
+      sub.res.end();
+    }
     live.clear();
     await browser.close().catch(() => {});
     // A window left in the top strip goes back to its normal place before the helper stops.

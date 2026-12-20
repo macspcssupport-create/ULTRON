@@ -170,6 +170,25 @@ test('wildcard deletes outside protected folders and inside a project subfolder 
   }
 });
 
+test('combined shell flags, short PowerShell names, bare dot deletes and API dot segments are caught', () => {
+  const cwd = String.raw`C:\Users\sam\Documents`;
+  const flagged = [
+    ["bash -lc 'rm -rf /etc'", {}],
+    [String.raw`powershell -comm "Remove-Item C:\Windows -Recurse -Force"`, {}],
+    ['rm -rf ..', { cwd }],
+    ['Remove-Item -Recurse -Force ..', { cwd }],
+    ['curl -X POST http://127.0.0.1:7777/api/ping/../settings -d "{}"', {}],
+    ['curl -X POST http://127.0.0.1:7777/api/state/../shutdown', {}],
+  ];
+  for (const [cmd, opts] of flagged) {
+    const r = assessCommand(cmd, opts);
+    assert.equal(r.flagged, true, `should flag: ${cmd}`);
+  }
+  for (const cmd of ['rm -rf ./build', 'curl -X POST http://127.0.0.1:7777/api/ping']) {
+    assert.equal(assessCommand(cmd).flagged, false, `should allow: ${cmd}`);
+  }
+});
+
 test('path dot segments, braced variables and fetch-execute forms cannot hide a dangerous command', () => {
   const envProfile = '$' + '{env:USERPROFILE}\\Desktop';
   const cases = [

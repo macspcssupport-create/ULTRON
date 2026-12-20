@@ -60,7 +60,7 @@ export function makeGuardHook({ isOn, emit, confirms, chatId, interactive = true
     if (String(input.tool_name || '').startsWith('mcp__ultron__sandbox_')) return {};
     const command = input.tool_input && typeof input.tool_input.command === 'string' ? input.tool_input.command : null;
     if (!command) return {};
-    const verdict = assessCommand(command);
+    const verdict = assessCommand(command, { cwd: typeof input.cwd === 'string' ? input.cwd : undefined });
     if (!verdict.flagged) return {};
     if (!interactive) {
       return {

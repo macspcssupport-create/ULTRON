@@ -259,7 +259,7 @@ export function askToolDefs(deps) {
 
 export function projectToolDefs(deps) {
   const { projects } = deps;
-  const when = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
+  const when = (t) => (Number.isFinite(Number(t)) && Number(t) > 0 ? new Date(Number(t)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) : 'unknown');
   const firstLine = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
   return [
     tool(
@@ -423,7 +423,7 @@ export function browserToolDefs(deps) {
   return [
     tool(
       'browser_open',
-      'Open a URL, a local server (localhost:5173) or a file path in your own private browser; sir watches it live. Returns the title and the start of the text.',
+      'Open a URL, a local server (localhost:5173) or a file path in your own private headless browser; sir sees it only in the Browser panel. Returns the title and the start of the text.',
       { url: z.string() },
       run(async ({ url }) => {
         const target = String(url ?? '').trim();
@@ -502,7 +502,9 @@ export function browserToolDefs(deps) {
         const r = await b.wait({ selector, text, ms, timeout });
         const secs = ((r.elapsedMs || 0) / 1000).toFixed(1);
         if (r.waited === 'ms') return ok(`Waited ${secs}s. Now: ${pageSummary(r)}`);
-        const what = r.waited === 'selector' ? `Selector "${String(selector).trim()}" is visible` : `Text "${String(text).trim()}" appeared on the page`;
+        const what = r.waited === 'selector' ? `Selector "${String(selector).trim()}" is visible`
+          : r.waited === 'selector and text' ? `Selector "${String(selector).trim()}" is visible and text "${String(text).trim()}" appeared on the page`
+            : `Text "${String(text).trim()}" appeared on the page`;
         return ok(`${what} (after ${secs}s). Now: ${pageSummary(r)}`);
       }),
     ),
@@ -768,8 +770,15 @@ async function useComputer(c, deps, a, signal) {
   if (batch && a.actions.length > MAX_STEPS) return fail(`Up to ${MAX_STEPS} steps per call.`);
   if (!batch && !a.action) return fail('Give an action, or actions: a list of steps.');
   const steps = (batch ? a.actions : [a]).map(cleanStep);
+  // A window or screen given on the call itself applies where the steps leave it open:
+  // window to the first acting step that names none, screen to the look at the end.
+  if (typeof a.window === 'string' && a.window.trim()) {
+    const first = steps.find((s) => !LOOKING.has(s.action) && s.action !== 'focus_window' && s.action !== 'wait');
+    if (first && !(typeof first.window === 'string' && first.window.trim())) first.window = a.window;
+  }
   const last = steps[steps.length - 1];
-  const finalLook = LOOKING.has(last.action) ? last : null;
+  const finalLook = LOOKING.has(last.action) ? { ...last } : null;
+  if (finalLook && a.screen && !finalLook.screen) finalLook.screen = a.screen;
   const acts = finalLook ? steps.slice(0, -1) : steps;
   if (!acts.length) return lookWith(c, deps, finalLook);
   const notes = [];
@@ -930,6 +939,7 @@ export function computerToolDefs(deps) {
         duration: z.number().optional(),
         screen: z.enum(['primary', 'all']).optional(),
         element: z.number().optional(),
+        max: z.number().int().optional().describe('observe: most elements to list; windows: most windows to list'),
         region: z.array(z.number()).length(4).optional(),
         window: z.string().optional().describe('window to focus first on type, key or click; with focus_window: the window to switch to'),
         all: z.boolean().optional(),

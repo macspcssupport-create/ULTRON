@@ -15,7 +15,7 @@ const FIND_DELETE = /\bfind\s+\S+[^|;&]*\s-delete\b/i;
 
 function tokens(cmd) {
   const out = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  const re = /"([^"]*)"|'([^']*)'|([^\s"']+)/g;
   let m;
   while ((m = re.exec(cmd))) out.push(m[1] ?? m[2] ?? m[3]);
   return out;
@@ -31,6 +31,8 @@ function normalizePath(raw) {
     .replace(/^\$(?:env:|\{env:)?userprofile\}?/i, HOME)
     .replace(/^%userprofile%/i, HOME)
     .replace(/^\$(?:env:|\{env:)?onedrive\}?/i, `${HOME}\\onedrive`)
+    .replace(/^\$(?:env:|\{env:)?appdata\}?|^%appdata%/i, `${HOME}\\appdata`)
+    .replace(/^\$(?:env:|\{env:)?localappdata\}?|^%localappdata%/i, `${HOME}\\appdata`)
     .replace(/^\$(?:env:|\{env:)?(systemroot|windir)\}?|^%(systemroot|windir)%/i, 'c:\\windows')
     .replace(/^\$(?:env:|\{env:)?programfiles\}?|^%programfiles%/i, 'c:\\program files')
     .replace(/^\/([a-z])(?=\/)/i, '$1:'); // Git Bash /c/Users -> c:/Users (bare /q is a cmd switch)
@@ -114,6 +116,8 @@ function normalizePattern(raw) {
     .replace(/^\$(?:env:|\{env:)?userprofile\}?/i, HOME)
     .replace(/^%userprofile%/i, HOME)
     .replace(/^\$(?:env:|\{env:)?onedrive\}?/i, `${HOME}\\onedrive`)
+    .replace(/^\$(?:env:|\{env:)?appdata\}?|^%appdata%/i, `${HOME}\\appdata`)
+    .replace(/^\$(?:env:|\{env:)?localappdata\}?|^%localappdata%/i, `${HOME}\\appdata`)
     .replace(/^\$(?:env:|\{env:)?(systemroot|windir)\}?|^%(systemroot|windir)%/i, 'c:\\windows')
     .replace(/^\$(?:env:|\{env:)?programfiles\}?|^%programfiles%/i, 'c:\\program files')
     .replace(/^\/([a-z])(?=\/)/i, '$1:');
@@ -266,10 +270,10 @@ const CHECKS = [
   ['system', /\b(stop-process|taskkill)\b[^|;&]*\b(csrss|wininit|lsass|smss|winlogon)\b/i, 'Kills a core Windows process (crashes the PC)'],
   ['system', /\bchmod\s+-R\s+\d+\s+\/(\s|$)/i, 'Changes permissions on the whole system'],
   // turning protection off
-  ['security-off', /\bset-mppreference\b[^|;&]*-disable\w*\s+(\$true|1)/i, 'Turns off Windows Defender protection'],
-  ['security-off', /\badd-mppreference\b[^|;&]*-exclusion/i, 'Hides files or folders from Windows Defender'],
+  ['security-off', /\b(?:set|add)-mppreference\b[^|;&]*-disable\w*(?:[:\s]+)(?:\$?true|1)\b/i, 'Turns off Windows Defender protection'],
+  ['security-off', /\b(?:set|add)-mppreference\b[^|;&]*-exclusion/i, 'Hides files or folders from Windows Defender'],
   ['security-off', /\bnetsh\s+advfirewall\b[^|;&]*\bstate\s+off\b/i, 'Turns off the firewall'],
-  ['security-off', /\bset-netfirewallprofile\b[^|;&]*-enabled\s+(false|\$false|0)/i, 'Turns off the firewall'],
+  ['security-off', /\bset-netfirewallprofile\b[^|;&]*-enabled(?:[:\s]+)(?:false|\$false|0)\b/i, 'Turns off the firewall'],
   ['security-off', /\b(sc(\.exe)?\s+(stop|delete|config)|stop-service|set-service)\s+["']?windefend\b/i, 'Stops Windows Defender'],
   // power
   ['power', /\bshutdown(\.exe)?\s+[/-](s|r|l|h|p|now)\b/i, 'Shuts down, restarts or logs off the PC'],
@@ -282,11 +286,12 @@ const CHECKS = [
   ['download-run', /\bregsvr32(\.exe)?\b[^|;&]*\/i:\s*https?:/i, 'Runs code straight from the internet'],
   ['download-run', /\brundll32(\.exe)?\b[^|;&]*javascript:/i, 'Runs script code through rundll32'],
   // hidden commands
-  ['obfuscated', /\b(powershell|pwsh)(\.exe)?\b[^|;&]*\s-(e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)(?:\s+|:)\s*[A-Za-z0-9+/=]{16,}/i, 'Runs a hidden (base64-encoded) PowerShell command'],
+  ['obfuscated', /\b(powershell|pwsh)(\.exe)?\b[^|;&]*\s[-\/](e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)(?:\s+|:)\s*[A-Za-z0-9+/=]{16,}/i, 'Runs a hidden (base64-encoded) PowerShell command'],
 ];
 
 const FETCHER = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
-const PIPE_TO_SHELL = /\|\s*(?:sudo\s+(?:-\S+\s+)*)?(sh|bash|zsh|dash|python3?|node|perl|ruby|iex|invoke-expression|pwsh|powershell)\b/i;
+const PIPE_TO_SHELL = /\|\s*(?:sudo\s+(?:-\S+\s+)*)?(sh|bash|zsh|dash|ksh|python3?|node|perl|ruby|php|bun|deno|cmd(\.exe)?|iex|invoke-expression|pwsh|powershell)\b/i;
+const DOTNET_DELETE = /\[(?:system\.)?io\.(?:directory|file)\]\s*::\s*delete\b/i;
 const SUBST_FETCH = /<\(\s*(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b/i;
 const EVAL_FETCH = /(?:^|[;&|\n]\s*)\beval\s+[^\n;|&]*(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i;
 const IEX = /\b(iex|invoke-expression)\b/i;
@@ -297,7 +302,9 @@ const SECRET_FILE = /(\.ssh[\\/]+id_|\.aws[\\/]+credentials|\.claude[\\/]+\.cred
 // Ultron's own API: a command that switches Ultron's safety off, turns HACK MODE on,
 // shuts it down or swaps its code. The core listens on loopback only (ports 7777-7796,
 // or from ULTRON_PORT), and every call needs the token from Ultron's page.
-const SELF_API = /\/api\/(settings|hack|shutdown|improve)\b/gi;
+// Every local route that can change something is covered; ping, state and the live
+// stream are read-only and stay allowed.
+const SELF_API = /\/api\/(?!(?:ping|live|state)(?=$|[\s'"?#]))[a-z0-9_/-]+/gi;
 const SELF_TOKEN = /ultron-token/i;
 const WEB_CALL = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b|webclient|httpclient|fetch\s*\(|urlopen|requests\.\w+\s*\(|xmlhttprequest|https?:\/\/|\blocalhost\b|\b127\.\d+\.\d+\.\d+\b|\[::1\]/i;
 const TARGET_END = /([^\s'"`(),;=]*)$/; // the last word before the /api/ path: "http://127.0.0.1:7777", "example.com/v1", "$base"
@@ -340,8 +347,40 @@ function callsUltronItself(cmd) {
   return false;
 }
 
-export function assessCommand(cmd) {
-  if (typeof cmd !== 'string' || !cmd.trim()) return { flagged: false, reasons: [] };
+// Shells that run a command given as text: bash -c "...", powershell -Command "...",
+// cmd /c "...". The quoted body is checked as a command of its own.
+function subCommands(cmd) {
+  const out = [];
+  const patterns = [
+    /\b(?:bash|sh|zsh|dash|ksh)(?:\.exe)?\b[^|;&\n]*?\s-(?!-)[a-z]*c[a-z]*\s+(?:"([^"]+)"|'([^']+)'|([^\s|;&]+))/gi,
+    /\b(?:pwsh|powershell)(?:\.exe)?\b[^|;&\n]*?\s[-\/](?:command|comman|comma|comm|com|c)\b\s+(?:"([^"]+)"|'([^']+)'|([^|;&\n]+))/gi,
+    /\bcmd(?:\.exe)?\b[^|;&\n]*?\s\/c\s+(?:"([^"]+)"|'([^']+)'|([^|;&\n]+))/gi,
+  ];
+  for (const re of patterns) {
+    for (const m of cmd.matchAll(re)) {
+      const inner = String(m[1] ?? m[2] ?? m[3] ?? '').trim();
+      if (inner && inner !== cmd) out.push(inner);
+    }
+  }
+  return out;
+}
+
+// A relative delete target (rm -rf ../Documents) is resolved against the folder the
+// command runs in, so dot segments cannot hide a protected folder.
+function resolveWithCwd(raw, cwd) {
+  const t = String(raw ?? '').trim();
+  if (!cwd || !t) return raw;
+  const dotOnly = t === '.' || t === '..';
+  if (!dotOnly && /^(?:[a-z]:[\\/]|[\\/]|~|\$|%|\.\.?[\\/])/i.test(t) === false && !/[\\/]/.test(t)) return raw; // a bare name stays relative
+  if (/^(?:[a-z]:[\\/]|[\\/]|~|\$|%)/i.test(t)) return raw;
+  const base = normalizePath(cwd);
+  if (!base) return raw;
+  const win = /^[a-z]:\\/i.test(base) || base.startsWith(HOME);
+  const joined = win ? `${base}\\${t.replace(/\//g, '\\')}` : `${base}/${t.replace(/\\/g, '/')}`;
+  return normalizePath(joined);
+}
+
+function reasonsOf(cmd, cwd, depth) {
   const reasons = [];
   const add = (code, text) => {
     if (!reasons.some((r) => r.code === code && r.text === text)) reasons.push({ code, text });
@@ -356,13 +395,27 @@ export function assessCommand(cmd) {
   if (NETWORK_TOOL.test(cmd) && SECRET_FILE.test(cmd)) add('exfil', 'Sends a password, key or login file over the network');
   if (callsUltronItself(cmd)) add('self', "Changes Ultron's own settings or restarts it");
 
-  if (DELETE_VERB.test(cmd) || FIND_DELETE.test(cmd)) {
+  if (DELETE_VERB.test(cmd) || FIND_DELETE.test(cmd) || DOTNET_DELETE.test(cmd)) {
     for (const t of tokens(cmd)) {
-      const p = normalizePath(t);
-      if (isProtectedTarget(p) || patternHitsProtected(t)) {
+      if (/^-/.test(t)) continue; // a switch, not a path
+      const p = resolveWithCwd(normalizePath(t), cwd);
+      const pat = resolveWithCwd(t, cwd);
+      if (isProtectedTarget(p) || patternHitsProtected(t) || (pat !== t && patternHitsProtected(pat))) {
         add('mass-delete', `Deletes ${t === '/' || t === '/*' ? 'the whole system' : t}`);
       }
     }
   }
+
+  if (depth < 2) {
+    for (const inner of subCommands(cmd)) {
+      for (const r of reasonsOf(inner, cwd, depth + 1)) add(r.code, r.text);
+    }
+  }
+  return reasons;
+}
+
+export function assessCommand(cmd, { cwd } = {}) {
+  if (typeof cmd !== 'string' || !cmd.trim()) return { flagged: false, reasons: [] };
+  const reasons = reasonsOf(cmd, cwd, 0);
   return { flagged: reasons.length > 0, reasons };
 }

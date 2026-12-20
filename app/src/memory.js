@@ -1,5 +1,5 @@
 // Long-term memory: a plain Markdown list sir can read and edit by hand.
-import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { localDate } from './usage.js';
 
@@ -33,7 +33,7 @@ function tokensOf(fact) {
 function isDuplicate(a, b) {
   const ka = keyOf(a);
   const kb = keyOf(b);
-  if (!ka || !kb) return true;
+  if (!ka || !kb) return ka === kb; // punctuation-only text matches only itself, never every fact
   if (ka === kb || norm(a) === norm(b)) return true;
   const ta = tokensOf(a);
   const tb = tokensOf(b);
@@ -63,18 +63,30 @@ export class Memory {
   }
 
   list() {
-    if (!existsSync(this.file)) return [];
-    return readFileSync(this.file, 'utf8')
-      .split(/\r?\n/)
-      .map((l) => l.match(LINE_RE))
-      .filter(Boolean)
-      .map((m) => ({ date: m[1], fact: m[2] }));
+    try {
+      if (!existsSync(this.file)) return [];
+      return readFileSync(this.file, 'utf8')
+        .split(/\r?\n/)
+        .map((l) => l.match(LINE_RE))
+        .filter(Boolean)
+        .map((m) => ({ date: m[1], fact: m[2] }));
+    } catch {
+      return []; // an unreadable memory file acts as empty memory, never breaks a reply
+    }
   }
 
   #write(items) {
     mkdirSync(dirname(this.file), { recursive: true });
     const body = items.map((i) => `- [${i.date}] ${i.fact}`).join('\n');
-    writeFileSync(this.file, `# What Ultron remembers about sir\n\n${body}\n`);
+    // Written to a temp file, then renamed: a crash never leaves half a memory file.
+    const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmp, `# What Ultron remembers about sir\n\n${body}\n`);
+      renameSync(tmp, this.file);
+    } catch (e) {
+      try { rmSync(tmp, { force: true }); } catch { /* already gone */ }
+      throw e;
+    }
   }
 
   remember(fact, date = localDate()) {

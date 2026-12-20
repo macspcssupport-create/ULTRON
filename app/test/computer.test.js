@@ -518,9 +518,9 @@ test('focus_window says so when Windows refuses', () => withComputerOpts(richHel
 test('window on an acting step brings that window to the front first', () => withComputerOpts(richHelper(), {}, async (c) => {
   c.helper.calls.length = 0;
   const r = await c.act('type', { text: 'hello', window: 'Calculator' });
-  assert.deepEqual(names(c), ['cursor', 'windows', 'focus_window', 'text']);
+  assert.deepEqual(names(c), ['cursor', 'windows', 'focus_window', 'cursor', 'text'], 'the emergency-stop corner is checked again after the window switch');
   assert.deepEqual(c.helper.calls[2][1], { hwnd: 9 });
-  assert.equal(c.helper.calls[3][1].text, 'hello');
+  assert.equal(c.helper.calls[4][1].text, 'hello');
   assert.deepEqual(r, { done: 'type', focused: { title: 'Calculator', process: 'CalculatorApp' } });
 }));
 

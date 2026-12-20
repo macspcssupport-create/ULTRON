@@ -309,6 +309,16 @@ test('saved tasks are cleaned up, a missing next time is repaired, and an interr
   assert.equal(iso(s.get('good').nextRun), '2026-12-14T13:45:00.000Z');
 }));
 
+test('a damaged saved schedule with a tiny interval or impossible date is dropped', () => withScheduler(async (file) => {
+  writeFileSync(file, JSON.stringify([
+    { id: 'fast', title: 'Fast', instructions: 'x', schedule: { type: 'interval', minutes: 0.001 } },
+    { id: 'bad-date', title: 'Bad date', instructions: 'x', schedule: { type: 'once', at: '9999-99-99T99:99' } },
+    { id: 'ok', title: 'Good', instructions: 'x', schedule: { type: 'interval', minutes: 30 } },
+  ]));
+  const s = new Scheduler({ file, now: () => Date.parse('2026-12-14T15:00:00Z'), run: async () => ({ text: 'ok' }), notify: () => {} });
+  assert.deepEqual(s.list().map((t) => t.id), ['ok']);
+}));
+
 test('a reminder cut short by shutdown is put back for the next start, not marked done', () => withScheduler(async (file) => {
   let now = Date.parse('2026-12-14T13:00:00Z'); // Monday 8:00 ET
   let release;

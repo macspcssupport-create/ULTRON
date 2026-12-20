@@ -24,7 +24,8 @@ export function cleanImagePrompt(prompt) {
   let s = String(prompt ?? '').trim().replace(/\s+/g, ' ');
   s = s.replace(/^["'`“”‘’]+/, '').replace(/["'`“”‘’]+$/, '').trim();
   if (!s) throw new Error('Describe the picture you want in a few words.');
-  return s.length > MAX_PROMPT ? s.slice(0, MAX_PROMPT).trim() : s;
+  const chars = Array.from(s); // code points, so an emoji is never cut in half
+  return chars.length > MAX_PROMPT ? chars.slice(0, MAX_PROMPT).join('').trim() : s;
 }
 
 // The picture kind and file extension from the first bytes (never trust the file name).

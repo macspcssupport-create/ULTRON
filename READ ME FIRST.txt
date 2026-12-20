@@ -1,4 +1,4 @@
-ULTRON v10.12 - your personal AI system, powered by Claude
+ULTRON v10.13 - your personal AI system, powered by Claude
 ==========================================================
 
 Ultron is Claude (the same engine as Claude Code) running on your own PC, with
@@ -22,8 +22,9 @@ INSTALL (one time, about 5-10 minutes)
 STEP 1 - UNZIP
 1. Right-click the downloaded zip and choose "Extract All...". Pick a
    folder that can stay in place, like Documents, and click Extract (the
-   zip makes a folder such as Documents\ULTRON-v10.12-github). Do not run
-   Ultron from inside the zip.
+   zip makes a folder such as Documents\ULTRON-v10.13-github). Do not run
+   Ultron from inside the zip. Windows can make a second folder with
+   the same name inside; open folders until you see "INSTALL ULTRON.bat".
 2. Open the extracted folder: it holds "INSTALL ULTRON.bat",
    "START ULTRON.bat", the "app" folder, and this file.
    Keep the folder where it is after setup: the ULTRON shortcuts point
@@ -130,6 +131,46 @@ UPDATING FROM AN OLDER ULTRON
    Systems check. If Start with Windows says it is set to another copy,
    click "Turn on" so Windows starts this one.
 4. Delete the old folder once you are happy.
+
+
+NEW IN v10.13
+-------------
+Built on v10.12 with a fix for asking the local brain for a picture, and a
+full bug hunt across the program.
+
+Local brain and pictures:
+- Asking the local brain to make or find a picture now runs the picture
+  tool and shows the real picture. If it starts writing the picture out as
+  text (or writes a tool call as text), Ultron runs the tool instead or
+  reminds it to call generate_image or find_image.
+- A picture made or found while the window is in the top strip now shows
+  with the reply in the strip.
+- The local brain sees its saved skills, so it can reuse them in a new chat.
+
+Safety check:
+- More dangerous commands are caught: commands hidden inside bash -c,
+  powershell -Command or cmd /c; encoded PowerShell; .NET Delete calls;
+  Defender and firewall changes; pipes into more shells; deletions relative
+  to the work folder; and calls to Ultron's own API with a path after the
+  name.
+- Links in answers no longer load pictures from the internet by themselves.
+
+Fixes across the program:
+- Chat rows can be used with the keyboard, and renaming a chat no longer
+  loses focus when the chat list refreshes.
+- The browser opens local files given as relative paths (including names
+  with % in them) and ignores "Loading..." placeholder text.
+- The open tool understands more app names, folder names, %VARIABLE%
+  paths, bare program names and web endings such as .dev and .app.
+- The updater rolls back on any hard error, not only on a failed start.
+- Memory, chats, digests, scheduled tasks, usage totals, picture favorites
+  and attachments handle damaged or unusual files without breaking.
+- A bad work folder in Settings is refused before any folder is created.
+  The core exits with an error when all 20 ports are in use. Demo mode
+  never runs scheduled tasks or watchers.
+
+- The version is now 10.13.0 (shown as v10.13 in the window). Self-upgrades
+  move it to 10.13.1, then higher.
 
 
 NEW IN v10.12
@@ -550,7 +591,7 @@ Self-improve:
 - Settings > Self-improve > "Let me review upgrades first" makes a finished
   upgrade wait for you (Apply & restart, Discard, See changes). The same
   section lists past upgrades and keeps the last 5 versions to roll back to.
-- Each upgrade raises the version by one step (10.12.0, then 10.12.1). Upgrades
+- Each upgrade raises the version by one step (10.13.0, then 10.13.1). Upgrades
   can't add npm packages, and the swap works on Windows only. Your data folder
   (%APPDATA%\Ultron) is never part of an upgrade.
 

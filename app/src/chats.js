@@ -107,6 +107,15 @@ export class ChatStore {
     }
     try {
       const chat = JSON.parse(readFileSync(file, 'utf8'));
+      const fileId = String(file).split(/[\\/]/).pop().replace(/\.json$/i, '');
+      // A chat is a plain object with its own id, title, times and a list of messages;
+      // anything else is a damaged file and is never listed or returned.
+      if (!chat || typeof chat !== 'object' || Array.isArray(chat) || !Array.isArray(chat.messages)
+        || chat.id !== fileId || !ID_RE.test(String(chat.id)) || typeof chat.title !== 'string'
+        || !Number.isFinite(chat.createdAt) || !Number.isFinite(chat.updatedAt)) {
+        this._chatCache.delete(file);
+        return null;
+      }
       const entry = { sig, chat };
       this.#cacheChat(file, sig, chat);
       return entry;
@@ -128,8 +137,11 @@ export class ChatStore {
       parsed = null;
     }
     if (Array.isArray(parsed) && parsed.every((c) => c && ID_RE.test(String(c.id)) && typeof c.title === 'string' && typeof c.updatedAt === 'number' && Number.isFinite(c.updatedAt))) {
-      // Older index files have no pinned field: that just means "not pinned".
-      const entries = parsed.map((c) => ({ ...c, pinned: c.pinned === true }));
+      // Older index files have no pinned field: that just means "not pinned". An entry
+      // whose chat file is gone is a ghost: the index is rebuilt from the files below.
+      const present = parsed.filter((c) => this.#sig(join(this.dir, `${c.id}.json`)) !== null);
+      const ghost = present.length !== parsed.length;
+      const entries = present.map((c) => ({ ...c, pinned: c.pinned === true }));
       let names = [];
       try {
         names = readdirSync(this.dir);
@@ -147,7 +159,7 @@ export class ChatStore {
           break;
         }
       }
-      if (!missing) {
+      if (!missing && !ghost) {
         this._indexCache = { sig: before, entries };
         return entries;
       }

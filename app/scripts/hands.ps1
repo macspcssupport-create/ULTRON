@@ -1150,7 +1150,13 @@ public static class UltronHands
             }
             for (int i = 0; i < count; i++)
             {
-                SendInputs(new INPUT[] { Mouse(DownFlag(button), 0), Mouse(UpFlag(button), 0) });
+                try { SendInputs(new INPUT[] { Mouse(DownFlag(button), 0), Mouse(UpFlag(button), 0) }); }
+                catch
+                {
+                    // SendInput inserted only the button-down: let go so no button stays held.
+                    try { Send(new INPUT[] { Mouse(UpFlag(button), 0) }); } catch { }
+                    throw;
+                }
                 if (i < count - 1) Thread.Sleep(45);
             }
         }
@@ -1234,8 +1240,18 @@ public static class UltronHands
                 throw new Exception("Stopped: sir moved the mouse into the top-left corner (the emergency stop). Ask sir before using the mouse or keyboard again.");
             }
             if (c == '\r') continue;
-            if (c == '\n') { SendInputs(new INPUT[] { KeyInput(0x0D, false), KeyInput(0x0D, true) }); continue; }
-            if (c == '\t') { SendInputs(new INPUT[] { KeyInput(0x09, false), KeyInput(0x09, true) }); continue; }
+            if (c == '\n')
+            {
+                try { SendInputs(new INPUT[] { KeyInput(0x0D, false), KeyInput(0x0D, true) }); }
+                catch { try { Send(new INPUT[] { KeyInput(0x0D, true) }); } catch { } throw; }
+                continue;
+            }
+            if (c == '\t')
+            {
+                try { SendInputs(new INPUT[] { KeyInput(0x09, false), KeyInput(0x09, true) }); }
+                catch { try { Send(new INPUT[] { KeyInput(0x09, true) }); } catch { } throw; }
+                continue;
+            }
             INPUT down = new INPUT();
             down.type = INPUT_KEYBOARD;
             down.u.ki.wScan = c;
@@ -1244,7 +1260,13 @@ public static class UltronHands
             up.type = INPUT_KEYBOARD;
             up.u.ki.wScan = c;
             up.u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-            SendInputs(new INPUT[] { down, up });
+            try { SendInputs(new INPUT[] { down, up }); }
+            catch
+            {
+                // SendInput inserted only the key-down: let go of it so no key stays stuck.
+                try { Send(new INPUT[] { up }); } catch { }
+                throw;
+            }
             Thread.Sleep(5);
         }
     }

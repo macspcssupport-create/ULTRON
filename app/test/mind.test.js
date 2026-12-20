@@ -250,7 +250,7 @@ test('cached chat summaries are reused and chats gone from the index leave the c
   buildMindGraph({ chats, cache });
   assert.equal(reads, 2);
   assert.equal(cache.has('gone'), false, 'stale cache entries are evicted');
-  cache.set('b', { updatedAt: 10, summary: { id: 'b', title: 'Beta', region: 'memory', at: 10, brief: 'cached', exchanges: [], words: new Set() } });
+  cache.set('b', { updatedAt: 10, title: 'Beta', summary: { id: 'b', title: 'Beta', region: 'memory', at: 10, brief: 'cached', exchanges: [], words: new Set() } });
   const g = buildMindGraph({ chats, cache });
   assert.equal(reads, 2, 'an unchanged chat uses its cached summary');
   assert.equal(g.nodes.find((n) => n.id === 'c:b').text, 'cached');

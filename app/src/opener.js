@@ -38,6 +38,20 @@ const APP_SCHEMES = new Set(['spotify:', 'steam:', 'ms-settings:', 'mailto:', 't
 const PROGRAM_FILE = /\.(exe|bat|cmd|com|msi|msp|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|scr|pif|hta|reg|cpl|dll|lnk|url|inf|scf|appref-ms)$/i;
 // File names that look like domains ("notes.txt") are files, not websites.
 const FILE_EXT = /\.(txt|pdf|docx?|xlsx?|pptx?|csv|json|xml|md|py|js|ts|html?|css|png|jpe?g|gif|webp|svg|mp3|mp4|mov|avi|mkv|zip|rar|7z|tar|gz|log|ini|bat|cmd|exe|lnk|url|inf|scf|ps1)$/i;
+// Extensions that are also real top-level domains: "example.md" or "example.zip" is a
+// website unless a file of that name exists on this PC.
+const DOMAIN_EXTRA_TLDS = new Set(['md', 'zip', 'mov', 'py', 'sh', 'rs', 'pl', 'so', 'ai', 'gg', 'me', 'tv', 'cc', 'io', 'co', 'app', 'dev']);
+// Friendly Windows app names mapped to the program or system page that starts them.
+const WINDOWS_APP_ALIASES = {
+  calculator: 'calc.exe', calc: 'calc.exe', 'task manager': 'taskmgr.exe', taskmgr: 'taskmgr.exe',
+  'file explorer': 'explorer.exe', files: 'explorer.exe', 'windows terminal': 'wt.exe', terminal: 'wt.exe',
+  'snipping tool': 'snippingtool.exe', 'control panel': 'control.exe',
+  settings: 'ms-settings:', 'windows settings': 'ms-settings:',
+  camera: 'microsoft.windows.camera:', 'microsoft store': 'ms-windows-store:', store: 'ms-windows-store:',
+  'device manager': 'devmgmt.msc', 'disk cleanup': 'cleanmgr.exe',
+  word: 'winword.exe', excel: 'excel.exe', powerpoint: 'powerpnt.exe', outlook: 'outlook.exe',
+  vscode: 'code', 'vs code': 'code', 'visual studio code': 'code',
+};
 // Names of apps the shell may start, and characters a safe app link may hold.
 const SAFE_APP = /^[A-Za-z0-9][A-Za-z0-9 ._+()\-]{0,80}$/;
 const SAFE_LINK = /^[A-Za-z0-9._~:/?#\[\]@!$'()*+,;=-]+$/;
@@ -128,7 +142,10 @@ export function toWebUrl(raw) {
   // Another scheme (file:, javascript:, C:\...) is not a web address; host:port is.
   if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^(localhost|127\.0\.0\.1|\[::1\]):\d+/i.test(s)) return null;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i.test(s)) return `http://${s}`;
-  if (FILE_EXT.test(s)) return null;
+  if (FILE_EXT.test(s)) {
+    const domainLike = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(s) && DOMAIN_EXTRA_TLDS.has(s.toLowerCase().split('.').pop());
+    if (!domainLike) return null;
+  }
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#].*)?$/i.test(s) && !/\s/.test(s)) {
     try {
       return new URL(`https://${s}`).href;
@@ -261,20 +278,35 @@ export async function openTarget({
   if (scheme && !/^https?$/i.test(scheme[1]) && !isPath && !isLocal) {
     const proto = `${scheme[1].toLowerCase()}:`;
     if (!APP_SCHEMES.has(proto)) throw new Error(`can't launch "${raw}": that kind of link is not safe to open.`);
-    if (!SAFE_LINK.test(raw)) throw new Error(`can't launch "${raw}": it has characters that are not safe in a link.`);
-    await startLink(spawnFn, raw, platform);
+    // Spaces in a mailto: subject or body are encoded instead of refused.
+    const link = proto === 'mailto:' ? raw.replace(/\s/g, '%20') : raw;
+    // The encoded spaces are the only place % may show up, so a mailto subject can hold
+    // spaces without letting in %VARIABLE% or cmd.exe signs.
+    const checked = proto === 'mailto:' ? link.replace(/%20/g, '') : link;
+    if (!SAFE_LINK.test(checked)) throw new Error(`can't launch "${raw}": it has characters that are not safe in a link.`);
+    await startLink(spawnFn, link, platform);
     const label = platform === 'win32' ? 'Windows' : platform === 'darwin' ? 'macOS' : 'the system';
-    return { kind: 'link', target: raw, where: label };
+    return { kind: 'link', target: link, where: label };
   }
 
   // A file or folder on this PC. Paths are checked before web addresses, so an
   // existing "report.pdf" is a file, not a website.
   const pathLike = isPath || raw.startsWith('/') || raw.startsWith('\\\\') || raw.startsWith('./') || raw.startsWith('../') || raw === '.' || raw === '..' || raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\');
-  const expanded = raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\') ? join(home, raw.slice(1)) : raw;
-  const file = pathLike || !toWebUrl(raw) ? resolve(cwd, expanded) : '';
+  // %VAR% and $env:VAR are expanded, and bare well-known folder names (Desktop,
+  // Documents, Downloads ...) point at sir's real folders.
+  const envText = raw
+    .replace(/%([A-Za-z_][\w]*)%/g, (m, k) => env[k] ?? env[k.toUpperCase()] ?? m)
+    .replace(/\$env:([A-Za-z_]\w*)/gi, (m, k) => env[k] ?? env[k.toUpperCase()] ?? m);
+  const expanded = envText === '~' || envText.startsWith('~/') || envText.startsWith('~\\') ? join(home, envText.slice(1)) : envText;
+  const KNOWN_FOLDERS = { desktop: 'Desktop', documents: 'Documents', downloads: 'Downloads', pictures: 'Pictures', music: 'Music', videos: 'Videos' };
+  const named = !pathLike && !/[\\/]/.test(raw) ? KNOWN_FOLDERS[raw.toLowerCase()] : '';
+  // A bare program name like chrome.exe or notepad.exe is an app, not a missing file.
+  const bareExe = platform === 'win32' && !/[\\/]/.test(raw) && /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.(?:exe|bat|cmd|com)$/i.test(raw);
+  const file = bareExe ? '' : resolve(cwd, named ? join(home, named) : expanded);
   const onDisk = file ? safeExists(exists, file) : false;
+  const url = onDisk ? null : toWebUrl(raw);
   // A path or a file name that is not there gets a clear error, not an app launch.
-  if (file && !onDisk && (pathLike || FILE_EXT.test(raw))) throw new Error(`couldn't find a file at ${file}.`);
+  if (file && !onDisk && !url && (pathLike || named || FILE_EXT.test(raw))) throw new Error(`couldn't find a file at ${file}.`);
   if (onDisk) {
     if (PROGRAM_FILE.test(file)) throw new Error(`"${raw}" is a program or script file. Ask sir before running it, or give the app name (like notepad).`);
     if (appName && !DEFAULT_NAMES.has(appName.toLowerCase())) {
@@ -293,7 +325,6 @@ export async function openTarget({
     return { kind: 'file', target: file, where: platform === 'win32' ? 'its default app' : 'the default app' };
   }
 
-  const url = toWebUrl(raw);
   if (url) {
     const chosen = appName ? findBrowser(appName, { platform, env, exists }) : { id: 'default', label: 'the default browser', exe: null, kind: 'default' };
     if (!chosen) {
@@ -327,10 +358,19 @@ export async function openTarget({
   if (wantedApp && wantedApp.toLowerCase() !== raw.toLowerCase()) {
     throw new Error(`"${raw}" is an app name, so app "${appName}" was not used. To open a website or file in ${appName}, put the address or file in target.`);
   }
-  if (platform === 'win32' && !(await hasWindowsApp(spawnFn, raw))) {
-    throw new Error(`couldn't find an app called "${raw}" on this PC.`);
+  let launchName = raw;
+  if (platform === 'win32') {
+    const alias = WINDOWS_APP_ALIASES[raw.toLowerCase()];
+    if (alias && alias.endsWith(':')) {
+      await startLink(spawnFn, alias, platform);
+      return { kind: 'app', target: raw, where: 'Windows' };
+    }
+    if (alias) launchName = alias;
+    if (!(await hasWindowsApp(spawnFn, launchName))) {
+      throw new Error(`couldn't find an app called "${raw}" on this PC.`);
+    }
   }
-  await startApp(spawnFn, raw, platform);
+  await startApp(spawnFn, launchName, platform);
   const label = platform === 'win32' ? 'Windows' : platform === 'darwin' ? 'macOS' : 'the system';
   return { kind: 'app', target: raw, where: label };
 }

@@ -1,13 +1,13 @@
 # ULTRON
 
 > [!TIP]
-> **Want to use ULTRON? [Download ULTRON-v10.12-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.12.0/ULTRON-v10.12-github.zip) (one click).**
+> **Want to use ULTRON? [Download ULTRON-v10.13-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.13.0/ULTRON-v10.13-github.zip) (one click).**
 >
-> This link downloads the ready-to-use ZIP at once; you do not need a GitHub account. You can also open [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) and click `ULTRON-v10.12-github.zip` under **Assets**. The files listed above this text are the source code; you do not need to download them one by one.
+> This link downloads the ready-to-use ZIP at once; you do not need a GitHub account. You can also open [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) and click `ULTRON-v10.13-github.zip` under **Assets**. The files listed above this text are the source code; you do not need to download them one by one.
 
 ULTRON is a personal AI assistant that runs on your own Windows PC. It has its own window, memory and tools, and it is powered by Claude through the Claude Agent SDK. You can talk to it, give it files or a task, and let it work with your files, the shell, the web, Ultron's own browser, and your mouse, keyboard and screen.
 
-This repository is the clean public copy of **v10.12.0**. It contains no chat history, settings, API keys, cookies or personal files. The first run starts with an empty data folder.
+This repository is the clean public copy of **v10.13.0**. It contains no chat history, settings, API keys, cookies or personal files. The first run starts with an empty data folder.
 
 > ULTRON can run commands and change files on your PC. Read [Safety](#safety) and [Data, privacy and uninstall](#data-privacy-and-uninstall) before you use it.
 
@@ -40,10 +40,10 @@ Follow these steps in order. Steps 1 to 4 take about 5 to 10 minutes. Step 5 is 
 
 ### Step 1: Unzip the folder
 
-1. Download the ready-to-use ZIP with one click: [ULTRON-v10.12-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.12.0/ULTRON-v10.12-github.zip). It is also on the [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) page under **Assets**.
-2. Right-click the downloaded `ULTRON-v10.12-github.zip` file and click **Extract All…**.
-3. Pick a folder that can stay in place, for example `Documents`, and click **Extract**. The ZIP holds one folder, `ULTRON-v10.12-github`.
-4. Open the `ULTRON-v10.12-github` folder (the one that holds `INSTALL ULTRON.bat`) and check that it holds `INSTALL ULTRON.bat`, `START ULTRON.bat` and the `app` folder. Do not start ULTRON from inside the ZIP.
+1. Download the ready-to-use ZIP with one click: [ULTRON-v10.13-github.zip](https://github.com/macspcssupport-create/ULTRON/releases/download/v10.13.0/ULTRON-v10.13-github.zip). It is also on the [Releases](https://github.com/macspcssupport-create/ULTRON/releases/latest) page under **Assets**.
+2. Right-click the downloaded `ULTRON-v10.13-github.zip` file and click **Extract All…**.
+3. Pick a folder that can stay in place, for example `Documents`, and click **Extract**. The ZIP holds one folder, `ULTRON-v10.13-github`. Windows can put a second folder with the same name inside it; open folders until you see `INSTALL ULTRON.bat`.
+4. Open the `ULTRON-v10.13-github` folder (the one that holds `INSTALL ULTRON.bat`) and check that it holds `INSTALL ULTRON.bat`, `START ULTRON.bat` and the `app` folder. Do not start ULTRON from inside the ZIP.
 
 Keep the folder where it is after setup: the **ULTRON** shortcuts point to it. If you move the folder later, run `INSTALL ULTRON.bat` again.
 

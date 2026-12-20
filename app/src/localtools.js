@@ -37,7 +37,13 @@ const TOOL_ALIASES = {
   write_file: 'write', writefile: 'write', create_file: 'write', save_file: 'write', write_to_file: 'write', new_file: 'write',
   edit_file: 'edit', str_replace: 'edit', replace_in_file: 'edit', replace_text: 'edit', update_file: 'edit', modify_file: 'edit', patch_file: 'edit', change_file: 'edit',
   make_image: 'generate_image', create_image: 'generate_image', draw: 'generate_image', generate_pic: 'generate_image', image_gen: 'generate_image', gen_image: 'generate_image',
+  generateimage: 'generate_image', makeimage: 'generate_image', createimage: 'generate_image', drawimage: 'generate_image', genimage: 'generate_image',
+  make_pic: 'generate_image', create_pic: 'generate_image', draw_pic: 'generate_image', draw_picture: 'generate_image', make_picture: 'generate_image',
+  create_picture: 'generate_image', generate_picture: 'generate_image', render_image: 'generate_image', paint: 'generate_image', paint_image: 'generate_image',
+  sketch: 'generate_image', illustrate: 'generate_image', image_generation: 'generate_image', generate_art: 'generate_image', make_art: 'generate_image', create_art: 'generate_image',
+  text_to_image: 'generate_image', txt2img: 'generate_image', text2img: 'generate_image',
   image_search: 'find_image', search_images: 'find_image', find_photo: 'find_image', show_image: 'find_image', find_picture: 'find_image',
+  findimage: 'find_image', search_image: 'find_image', find_pictures: 'find_image', get_image: 'find_image', show_photo: 'find_image', photo_search: 'find_image',
   search_web: 'web_search', websearch: 'web_search', web_lookup: 'web_search', internet_search: 'web_search', online_search: 'web_search', search_internet: 'web_search',
   internet_lookup: 'web_search', google: 'web_search', google_search: 'web_search', look_up: 'web_search', lookup: 'web_search', find_online: 'web_search', search_online: 'web_search',
   open_url: 'open', open_website: 'open', open_site: 'open', open_link: 'open', open_page: 'open', open_web: 'open', open_in_browser: 'open', open_browser: 'open',
@@ -47,6 +53,9 @@ const TOOL_ALIASES = {
 const IMAGE_TOOLS = new Set(['generate_image', 'find_image']);
 // Top-level tools small models call directly, outside the ultron wrapper.
 const DIRECT_TOOLS = new Set([...IMAGE_TOOLS, 'web_search', 'open']);
+
+// Tool names in other styles: "generate-image", "generateImage", "Generate Image".
+const toolKey = (name) => String(name ?? '').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[\s-]+/g, '_');
 
 // Strips the namespaces models wrap tool names in: mcp__ultron__, functions., tools.
 function stripToolPrefixes(name) {
@@ -308,10 +317,32 @@ function asArgs(raw) {
   return a && typeof a === 'object' && !Array.isArray(a) ? a : {};
 }
 
+// A bare string argument: {"command": "..."} for shell, {"path": "..."} for read.
+function argsFor(name, raw) {
+  if (typeof raw !== 'string') return asArgs(raw);
+  const j = tryJson(raw);
+  if (j && typeof j === 'object') return asArgs(j);
+  const base = stripToolPrefixes(name) ?? '';
+  const lower = String(base).toLowerCase();
+  const key = { shell: 'command', read: 'path' }[TOOL_ALIASES[lower] || TOOL_ALIASES[toolKey(base)] || toolKey(base)];
+  return key ? { [key]: raw } : {};
+}
+
 const pick = (obj, ...keys) => {
   for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
   return undefined;
 };
+
+// "16:9", "wide" or "vertical" as one of the image sizes the tool takes.
+function imageSize(v) {
+  if (v === undefined || v === null) return undefined;
+  const s = String(v).trim().toLowerCase().replace(/[\s_]+/g, '');
+  if (!s) return undefined;
+  if (/(?:square|1:1|1x1|512x512|1024x1024)/.test(s)) return 'square';
+  if (/(?:landscape|horizontal|wide|16:9|16x9|4:3|4x3|3:2|3x2|21:9|panorama)/.test(s)) return 'landscape';
+  if (/(?:portrait|vertical|tall|9:16|9x16|3:4|3x4|2:3|2x3)/.test(s)) return 'portrait';
+  return undefined;
+}
 
 // What a registry tool's handler returned, as text plus any pictures. Pictures ride
 // along for the window even when the model cannot see them (a text-only local model).
@@ -416,7 +447,7 @@ export function createLocalToolkit({
   if (browserActions.length) {
     schemas.push(fn('browser', "Ultron's OWN private browser (headless; not sir's browser and without their logins; sir only sees it in the Browser panel). read gives the page with [ref=eN] marks; click, select and hover take ref or selector. select: value, label or index. wait: selector, text or ms. Always read before click or type.", {
       action: { type: 'string', enum: browserActions },
-      url: str(), ref: str('like e12, from read'), selector: str(), text: str(), keys: str('like Enter or Control+A'), dy: { type: 'number', description: 'scroll pixels, 600 is about a screen' }, expression: str('JavaScript, for eval'), submit: bool('press Enter after typing'), clear: bool('clear the field first'),
+      url: str(), ref: str('like e12, from read'), selector: str(), text: str(), keys: str('like Enter or Control+A'), dy: { type: 'number', description: 'scroll pixels, 600 is about a screen' }, dx: { type: 'number', description: 'scroll sideways pixels' }, mode: { type: 'string', enum: ['ai', 'text'], description: 'read: snapshot with refs (ai) or plain text' }, all: bool('console: every message type'), expression: str('JavaScript, for eval'), submit: bool('press Enter after typing'), clear: bool('clear the field first'),
       value: str('select: option value'), label: str('select: visible option text'), index: { type: 'number', description: 'select: option number from 0' }, x: { type: 'number', description: 'click: x from a screenshot' }, y: { type: 'number', description: 'click: y from a screenshot' }, double: bool('click twice'), right: bool('right click'), ms: { type: 'number', description: 'wait: milliseconds' }, timeout: { type: 'number', description: 'wait: max milliseconds' },
     }, ['action']));
   }
@@ -456,14 +487,19 @@ export function createLocalToolkit({
     else if (/^\$HOME(?=$|[\\/])/i.test(s)) s = join(home, s.slice(5));
     return resolve(workDir, s);
   };
+  // Text keeps its encoding. Bytes that are not valid UTF-8 (Windows-1252, Latin-1) are
+  // read and written back as latin1, so an edit never damages the other characters.
   const decode = (buf) => {
     if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return { text: buf.subarray(2).toString('utf16le'), enc: 'utf16le' };
     if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return { text: buf.subarray(3).toString('utf8'), enc: 'utf8bom' };
-    return { text: buf.toString('utf8'), enc: 'utf8' };
+    const text = buf.toString('utf8');
+    if (Buffer.from(text, 'utf8').equals(buf)) return { text, enc: 'utf8' };
+    return { text: buf.toString('latin1'), enc: 'latin1' };
   };
   const encode = (text, enc) => {
     if (enc === 'utf16le') return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
     if (enc === 'utf8bom') return Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]);
+    if (enc === 'latin1') return Buffer.from(text, 'latin1');
     return Buffer.from(text, 'utf8');
   };
   // A file is copied aside before its first change in a reply, so sir can undo it.
@@ -502,7 +538,7 @@ export function createLocalToolkit({
     if (st.size > READ_MAX_BYTES) return { output: `${abs} is ${sizeText(st.size)}, too big to read whole. Use shell (Select-String or Get-Content -TotalCount) to look inside.`, isError: true };
     const buf = fs.readFileSync(abs);
     const { text, enc } = decode(buf);
-    if (enc === 'utf8' && buf.subarray(0, 8000).includes(0)) return { output: `${abs} is a binary file (${sizeText(st.size)}); read shows text only.`, isError: true };
+    if ((enc === 'utf8' || enc === 'latin1') && buf.subarray(0, 8000).includes(0)) return { output: `${abs} is a binary file (${sizeText(st.size)}); read shows text only.`, isError: true };
     const lines = text.split(/\r?\n/);
     if (lines.length > 1 && lines.at(-1) === '') lines.pop();
     const total = lines.length;
@@ -621,18 +657,53 @@ export function createLocalToolkit({
 
   function ultronCall(toolName, args) {
     let n = stripToolPrefixes(toolName);
-    const alias = TOOL_ALIASES[String(n ?? '').toLowerCase()];
+    const lower = String(n ?? '').toLowerCase();
+    const norm = n ? toolKey(n) : '';
+    const alias = TOOL_ALIASES[lower] || TOOL_ALIASES[norm] || (!findDef(n) && findDef(norm) ? norm : null);
     if (alias && findDef(alias)) n = alias;
     const def = findDef(n);
     if (!def) {
       return { canonical: `mcp__ultron__${n || 'unknown'}`, input: args, known: false, error: `There is no Ultron tool "${n}". Tools: ${ultronList() || 'none'}.` };
     }
+    if (IMAGE_TOOLS.has(def.name)) return imageCall(def, args);
     return registryCall(def, args);
+  }
+
+  // Image tools get forgiving arguments: small models send the prompt under many names
+  // and the picture shape as "16:9", "wide" or "vertical".
+  function imageCall(def, args) {
+    const wanted = { ...args };
+    if (def.name === 'generate_image') {
+      if (wanted.prompt === undefined || wanted.prompt === null || !String(wanted.prompt).trim()) {
+        const alt = pick(args, 'text', 'description', 'desc', 'image', 'picture', 'query', 'q', 'what', 'subject', 'topic', 'idea', 'content', 'input', 'message', 'request', 'prompt_text', 'promptText');
+        if (alt !== undefined) wanted.prompt = alt;
+      }
+      const size = imageSize(pick(args, 'size', 'aspect', 'aspect_ratio', 'aspectRatio', 'orientation', 'ratio', 'shape', 'dimensions', 'dimension'));
+      if (size) wanted.size = size;
+      else delete wanted.size; // a shape the generator does not know: use the default
+    } else if (def.name === 'find_image') {
+      if (wanted.query === undefined || wanted.query === null || !String(wanted.query).trim()) {
+        const alt = pick(args, 'q', 'search', 'text', 'prompt', 'description', 'desc', 'what', 'keywords', 'photo', 'picture', 'image', 'subject', 'topic', 'term', 'query_text', 'queryText');
+        if (alt !== undefined) wanted.query = alt;
+      }
+    }
+    return registryCall(def, wanted);
   }
 
   function browserCall(args) {
     const rawAction = pick(args, 'action', 'operation', 'op') ?? '';
-    const action = String(rawAction).trim().toLowerCase();
+    const rawLower = String(rawAction).trim().toLowerCase().replace(/[\s-]+/g, '_');
+    // Small models use other verbs for a few browser actions.
+    const alias = {
+      goto: 'open', navigate: 'open', visit: 'open', open_url: 'open', open_page: 'open', load: 'open',
+      fill: 'type', enter_text: 'type', write: 'type', input: 'type',
+      key: 'press', keys: 'press', press_key: 'press', keyboard: 'press', send_keys: 'press',
+      get_text: 'read', content: 'read', snapshot: 'read', page_text: 'read',
+      js: 'eval', javascript: 'eval', script: 'eval',
+      shot: 'screenshot', refresh: 'reload', go_back: 'back', back_page: 'back',
+      wait_for: 'wait', get_console: 'console', logs: 'console',
+    }[rawLower] || rawLower;
+    const action = alias;
     if (!browserActions.includes(action)) {
       return { canonical: 'mcp__ultron__browser_read', input: args, known: false, error: `browser needs action, one of: ${browserActions.join(', ')}.` };
     }
@@ -697,6 +768,10 @@ export function createLocalToolkit({
         if (enter !== undefined && 'submit' in (def.inputSchema || {})) wanted.submit = enter;
       }
     }
+    if (action === 'press' && wanted.keys === undefined && 'keys' in (def.inputSchema || {})) {
+      const alt = pick(args, 'key', 'keys', 'combo', 'shortcut', 'text', 'value');
+      if (alt !== undefined) wanted.keys = Array.isArray(alt) ? alt.join('+') : String(alt);
+    }
     if (def.name === 'browser_nav') wanted.action = action;
     return registryCall(def, wanted);
   }
@@ -705,10 +780,13 @@ export function createLocalToolkit({
   function plan(name, args) {
     let n = stripToolPrefixes(name);
     const lower = n.toLowerCase();
-    const listAlias = LIST_ALIASES.has(lower);
-    if (TOOL_ALIASES[lower]) n = TOOL_ALIASES[lower];
-    else if (BUILTINS.has(lower)) n = lower;
+    const norm = toolKey(n);
+    const listAlias = LIST_ALIASES.has(lower) || LIST_ALIASES.has(norm);
+    const alias = TOOL_ALIASES[lower] || TOOL_ALIASES[norm];
+    if (alias) n = alias;
+    else if (BUILTINS.has(lower) || BUILTINS.has(norm)) n = BUILTINS.has(lower) ? lower : norm;
     else if (byLower.has(lower)) n = byLower.get(lower).name; // direct tools in any case
+    else if (byLower.has(norm)) n = byLower.get(norm).name;
     switch (n) {
       case 'shell': {
         const rawCommand = pick(args, 'command', 'cmd', 'command_line', 'commandLine', 'script', 'code');
@@ -724,7 +802,9 @@ export function createLocalToolkit({
         };
       }
       case 'read': {
-        const given = pick(args, 'path', 'file_path', 'filepath', 'filePath', 'file', 'filename', 'file_name', 'full_path', 'fullPath', 'absolute_path', 'absolutePath', 'directory', 'dir', 'folder', 'target') ?? (listAlias ? '.' : undefined);
+        let given = pick(args, 'path', 'file_path', 'filepath', 'filePath', 'file', 'filename', 'file_name', 'full_path', 'fullPath', 'absolute_path', 'absolutePath', 'directory', 'dir', 'folder', 'target');
+        if (typeof given === 'string' && !given.trim()) given = undefined; // an empty path is not "the working folder"
+        if (given === undefined && listAlias) given = '.';
         const abs = resolvePath(given);
         const offset = pick(args, 'offset', 'start', 'start_line', 'startLine', 'line', 'line_number', 'lineNumber', 'from');
         let limit = pick(args, 'limit', 'lines', 'count', 'max_lines', 'maxLines', 'num_lines', 'numLines');
@@ -794,6 +874,12 @@ export function createLocalToolkit({
         const wanted = { target, ...(app !== undefined && String(app).trim() !== '' ? { app } : {}) };
         return registryCall(def, wanted);
       }
+      case 'generate_image':
+      case 'find_image': {
+        const def = findDef(n);
+        if (!def) break;
+        return imageCall(def, args);
+      }
       case 'web_search': {
         const def = findDef(n);
         if (!def) break;
@@ -824,7 +910,12 @@ export function createLocalToolkit({
       }
       default: {
         const direct = findDef(n);
-        if (direct) return direct.name.startsWith('browser_') || direct.name === 'computer' ? registryCall(direct, args) : ultronCall(direct.name, args);
+        if (direct) {
+          // A direct browser tool name is offered only when the model may use that action
+          // (a text-only model has no browser_screenshot).
+          if (direct.name.startsWith('browser_') && !browserActions.includes(direct.name.slice('browser_'.length))) break;
+          return direct.name.startsWith('browser_') || direct.name === 'computer' ? registryCall(direct, args) : ultronCall(direct.name, args);
+        }
         break;
       }
     }
@@ -832,7 +923,15 @@ export function createLocalToolkit({
   }
 
   // Is this a tool name the model may call (ours, an alias, or a registry tool)?
-  const knows = (name) => plan(name, {}).known;
+  // browser and ultron need fields, so they are checked here instead of by planning
+  // an empty call.
+  const knows = (name) => {
+    const lower = String(stripToolPrefixes(name) ?? '').toLowerCase();
+    const alias = TOOL_ALIASES[lower] || TOOL_ALIASES[toolKey(name)] || lower;
+    if (alias === 'browser') return browserActions.length > 0;
+    if (alias === 'ultron') return otherDefs.length > 0;
+    return plan(name, {}).known;
+  };
 
   async function askGuard(p, signal, toolUseId) {
     try {
@@ -846,7 +945,7 @@ export function createLocalToolkit({
   // Runs one tool call. onStart (optional) hears the canonical name and input before
   // anything runs, so the window can show the step before a confirmation appears.
   async function run(name, rawArgs, { replyId = null, signal, toolUseId = randomUUID(), onStart } = {}) {
-    const p = plan(name, asArgs(rawArgs));
+    const p = plan(name, argsFor(name, rawArgs));
     try {
       onStart?.({ canonical: p.canonical, input: p.input });
     } catch {

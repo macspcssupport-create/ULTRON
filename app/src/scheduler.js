@@ -215,15 +215,25 @@ export function summarize(text, max = 300) {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 40)).trim()}…`;
 }
 
+function validOnceAt(at) {
+  const m = String(at || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!m) return false;
+  const [year, month, day, hour, minute] = m.slice(1).map(Number);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return false;
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day;
+}
+
 function validSchedule(schedule) {
   if (!schedule || typeof schedule !== 'object') return false;
-  if (schedule.type === 'interval') return Number.isFinite(schedule.minutes) && schedule.minutes > 0;
+  // The same limits parseSchedule gives a new task: a saved task never runs faster
+  // than every 15 minutes, and a once task needs a real date and clock time.
+  if (schedule.type === 'interval') return Number.isInteger(schedule.minutes) && schedule.minutes >= 15 && schedule.minutes <= 10080;
   if (schedule.type === 'weekly') {
     return Array.isArray(schedule.days) && schedule.days.length > 0
       && schedule.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
       && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(schedule.time || ''));
   }
-  if (schedule.type === 'once') return typeof schedule.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(schedule.at);
+  if (schedule.type === 'once') return validOnceAt(schedule.at);
   return false;
 }
 
@@ -246,13 +256,21 @@ export class Scheduler {
         delete t.running; // a run cut short by a crash is not repeated
         t.done = Boolean(t.done);
         t.runs = Number.isFinite(t.runs) ? t.runs : 0;
-        t.lastRun = t.lastRun && typeof t.lastRun === 'object' ? t.lastRun : null;
+        // A damaged last run (text time, 0, NaN) would break every date shown, so drop it.
+        t.lastRun = t.lastRun && typeof t.lastRun === 'object' && Number.isFinite(Number(t.lastRun.at)) && Number(t.lastRun.at) > 0
+          ? { ...t.lastRun, at: Number(t.lastRun.at) }
+          : null;
         t.chatId = typeof t.chatId === 'string' ? t.chatId : null;
         if (!t.done && !Number.isFinite(t.nextRun)) {
           const next = nextRun(t.schedule, at);
           t.nextRun = next !== null && Number.isFinite(next) ? next : null;
         }
-        if (t.nextRun === undefined || Number.isNaN(t.nextRun)) t.nextRun = null;
+        // A 'once' task with no valid next time can never run: mark it done so it is pruned.
+        if (t.schedule.type === 'once' && !Number.isFinite(t.nextRun)) {
+          t.done = true;
+          t.nextRun = null;
+        }
+        if (!Number.isFinite(t.nextRun)) t.nextRun = null;
         return t;
       });
   }
@@ -266,7 +284,12 @@ export class Scheduler {
   }
 
   list() {
-    return this.tasks.map((t) => ({ ...t, when: describeSchedule(t.schedule), next: t.nextRun ? formatEt(t.nextRun) : null, lastAt: t.lastRun ? formatEt(t.lastRun.at) : null }));
+    return this.tasks.map((t) => ({
+      ...t,
+      when: describeSchedule(t.schedule),
+      next: Number.isFinite(t.nextRun) ? formatEt(t.nextRun) : null,
+      lastAt: t.lastRun && Number.isFinite(Number(t.lastRun.at)) ? formatEt(Number(t.lastRun.at)) : null,
+    }));
   }
 
   get(id) {
@@ -309,7 +332,8 @@ export class Scheduler {
     if (this.#busy || this.#stopping) return;
     const before = this.tasks.length;
     const cutoff = this.now() - KEEP_DONE_MS;
-    this.tasks = this.tasks.filter((t) => !(t.done && t.lastRun && t.lastRun.at < cutoff));
+    // A finished task is kept a week after its last run; one with no valid time is pruned now.
+    this.tasks = this.tasks.filter((t) => !t.done || (Number.isFinite(Number(t.lastRun?.at)) && Number(t.lastRun.at) >= cutoff && Number(t.lastRun.at) > 0));
     if (this.tasks.length !== before) this.#save();
     for (;;) {
       if (this.#busy || this.#stopping) return;
@@ -339,16 +363,27 @@ export class Scheduler {
     this.#busy = true;
     // At most once: move the schedule on before running, so a crash never repeats a run.
     const before = { done: task.done, nextRun: task.nextRun, lastRun: task.lastRun, runs: task.runs };
-    if (!info.manual) {
-      if (task.schedule.type === 'once') {
-        task.done = true;
-        task.nextRun = null;
-      } else {
-        task.nextRun = nextRun(task.schedule, this.now());
+    try {
+      if (!info.manual) {
+        if (task.schedule.type === 'once') {
+          task.done = true;
+          task.nextRun = null;
+        } else {
+          task.nextRun = nextRun(task.schedule, this.now());
+        }
       }
+      task.running = true;
+      this.#save();
+    } catch (e) {
+      // The save failed before the run started: put the task back and free the scheduler.
+      task.done = before.done;
+      task.nextRun = before.nextRun;
+      task.lastRun = before.lastRun;
+      task.runs = before.runs;
+      delete task.running;
+      this.#busy = false;
+      throw e;
     }
-    task.running = true;
-    this.#save();
     let result;
     try {
       result = (await this.run(task, info)) || {};

@@ -1418,6 +1418,10 @@ test('parseToolCalls reads the shapes small models write', () => {
   assert.equal(parseToolCalls('{"name": "other", "arguments": {}}', { knows: (n) => n === 'shell' }).calls.length, 0, 'an unknown tool is just words');
   assert.equal(parseToolCalls('{"age": 4}').calls.length, 0);
   assert.equal(parseToolCalls('plain words').calls.length, 0);
+  const fenced = parseToolCalls('I will use this prompt:\n```\na cute cat\n```\n```json\n{"name":"generate_image","arguments":{"prompt":"a cute cat"}}\n```');
+  assert.deepEqual(fenced.calls.map((c) => [c.name, c.args.prompt]), [['generate_image', 'a cute cat']], 'a plain fence before the call does not hide it');
+  assert.equal(fenced.rest, 'I will use this prompt:', 'the fences are not shown');
+  assert.equal(parseToolCalls('Call it like this: {"name":"generate_image","arguments":{"prompt":"a cat"}}').calls.length, 0, 'an example written in words is not run');
 });
 
 test('ollamaFetch speaks enough fetch for Ollama: JSON, streams, errors and Stop', async () => {

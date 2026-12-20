@@ -178,3 +178,44 @@ test('image flow in the local agent: model call makes a picture, emits chat imag
     s.cleanup();
   }
 });
+
+test('image flow: a typed-out drawing is held back and a nudge gets the real picture', async () => {
+  const s = setup();
+  const art = 'Here is a cat:\n/\\_/\\\n( o.o )';
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    art,
+    callStep(['generate_image', { prompt: 'a cat' }, 'c-pic']),
+    'Here is your cat, sir.',
+  ]) });
+  try {
+    const defs = ultronToolDefs(s.deps);
+    const tk = createLocalToolkit({ defs, cwd: s.data, hack: true });
+    const chats = new ChatStore(join(s.data, 'chats'));
+    const chat = chats.create('generate a image of a cat');
+    const events = [];
+    const reply = await runLocalTurn({
+      chat,
+      text: 'generate a image of a cat',
+      shownText: 'generate a image of a cat',
+      settings: { localModel: 'qwen2.5:7b', address: 'sir' },
+      base: o.base,
+      tune: { where: 'gpu', numCtx: 4096, agentCtx: 8192, keepAlive: '30m' },
+      persona: 'You are ULTRON.',
+      chats,
+      emit: (e) => events.push(e),
+      toolkit: tk,
+      caps: { tools: true, vision: false, thinking: false, contextLength: 32768 },
+    });
+    assert.equal(o.chats().length, 3, 'the typed drawing got one reminder and then the real call');
+    assert.match(o.chats()[1].messages.at(-1).content, /No picture has been made yet/);
+    const end = events.find((e) => e.type === 'tool_end');
+    assert.ok(end && end.name === 'mcp__ultron__generate_image' && end.images.length === 1);
+    const text = reply.segments.filter((x) => x.type === 'text').map((x) => x.text).join('');
+    assert.equal(text.includes('o.o'), false, 'the typed drawing never shows in the chat');
+    assert.equal(text.includes('```'), false);
+    assert.match(text, /Here is your cat, sir\./);
+  } finally {
+    await o.close();
+    s.cleanup();
+  }
+});

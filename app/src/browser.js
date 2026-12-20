@@ -2,7 +2,7 @@
 // sir watches live in the Browser panel (and can click into, too).
 import { chromium } from 'playwright-core';
 import { existsSync } from 'node:fs';
-import { win32 } from 'node:path';
+import { resolve, win32 } from 'node:path';
 
 export const VIEWPORT = { width: 1280, height: 800 };
 const MAX_TEXT = 8000; // characters of page text one read returns
@@ -27,15 +27,31 @@ export function cutAtLine(text, cap) {
 export function toFileUrl(p) {
   const s = String(p).replace(/\\/g, '/');
   const withRoot = /^[a-z]:\//i.test(s) ? `/${s}` : s;
-  return `file://${encodeURI(withRoot).replace(/#/g, '%23').replace(/\?/g, '%3F')}`;
+  // Encode each part, so a literal % or # in a file name is not read as an escape.
+  const encoded = withRoot
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/')
+    .replace(/^\/([A-Za-z])%3A(?=\/|$)/, '/$1:');
+  return `file://${encoded}`;
 }
 
-export function normalizeUrl(input) {
+export function normalizeUrl(input, { cwd = process.cwd(), exists = existsSync } = {}) {
   const s = String(input ?? '').trim();
   if (!s) throw new Error('Give a URL or a file path');
   if (/^(https?|file|about|data|chrome|edge):/i.test(s)) return s;
   if (/^[a-z]:[\\/]/i.test(s) || s.startsWith('/')) return toFileUrl(s);
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s)) return `http://${s}`;
+  // A relative file path that exists in the working folder (index.html, ./page.html,
+  // pages/about.html) is a local file, not a web search for its name.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    try {
+      const full = resolve(cwd, s);
+      if (exists(full)) return toFileUrl(full);
+    } catch {
+      // a path the OS rejects is not a local file
+    }
+  }
   return `https://${s}`;
 }
 
@@ -87,6 +103,8 @@ const CONTENT_QUIET_MS = 200; // text and element count must stay the same this 
 const CONTENT_POLL_MS = 80;
 const EMPTY_PAGE_GRACE_MS = 700; // a page with no words gets this long after load to draw some
 
+const LOADING_TEXT = /^(?:loading|please wait|just a moment|one moment|redirecting|connecting|initializing|starting)\b[\s.…!-]*$/i;
+
 async function settleContent(page) {
   await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
   const started = Date.now();
@@ -99,19 +117,22 @@ async function settleContent(page) {
       p = await page.evaluate(() => {
         const body = document.body;
         const text = body ? String(body.innerText || '').trim() : '';
-        return { words: text.length > 0, count: text.length + (body ? body.getElementsByTagName('*').length : 0), loaded: document.readyState === 'complete' };
+        return { text, count: text.length + (body ? body.getElementsByTagName('*').length : 0), loaded: document.readyState === 'complete' };
       });
     } catch {
       break; // the page closed or started another navigation
     }
-    const sig = `${p.words}|${p.count}|${p.loaded}`;
+    // A "Loading…" placeholder is not the page's words: wait for the real content.
+    const placeholder = LOADING_TEXT.test(p.text) || (!p.loaded && p.text.length < 60 && /loading|please wait/i.test(p.text));
+    const words = p.text.length > 0 && !placeholder;
+    const sig = `${words}|${p.count}|${p.loaded}`;
     if (sig !== last) {
       last = sig;
       stableSince = Date.now();
     }
     if (p.loaded && !loadedSince) loadedSince = Date.now();
     const quiet = Date.now() - stableSince >= CONTENT_QUIET_MS;
-    if (quiet && p.words) break;
+    if (quiet && words) break;
     if (quiet && loadedSince && Date.now() - loadedSince >= EMPTY_PAGE_GRACE_MS) break;
     await delay(CONTENT_POLL_MS);
   }
@@ -557,13 +578,15 @@ export class UltronBrowser {
           if (isTimeoutError(e)) throw new Error(`Timed out after ${limit}ms waiting for selector "${sel}" to be visible`);
           throw new Error(`Bad selector "${sel}": ${String(e?.message || e).split('\n')[0]}`);
         }
-      } else {
+      }
+      if (words) {
         const needle = words.toLowerCase();
+        const left = Math.max(1, limit - (Date.now() - t0)); // one deadline for both waits
         try {
           await this.page.waitForFunction(
             (n) => (document.body ? String(document.body.innerText || '') : '').toLowerCase().includes(n),
             needle,
-            { timeout: limit, polling: 150 },
+            { timeout: left, polling: 150 },
           );
         } catch (e) {
           if (isTimeoutError(e)) throw new Error(`Timed out after ${limit}ms waiting for text "${words}" to appear on the page`);
@@ -573,7 +596,7 @@ export class UltronBrowser {
     } finally {
       this.#invalidate();
     }
-    return { ...(await this.state()), waited: sel ? 'selector' : 'text', elapsedMs: Date.now() - t0 };
+    return { ...(await this.state()), waited: sel && words ? 'selector and text' : sel ? 'selector' : 'text', elapsedMs: Date.now() - t0 };
   }
 
   press(keys) {
@@ -764,6 +787,8 @@ export class UltronBrowser {
       old.detach().catch(() => {});
     }
     const cdp = await this.context.newCDPSession(this.page);
+    // Every window may have closed while the session was being made: leave nothing running.
+    if (!this.viewers.size) { cdp.detach().catch(() => {}); return; }
     this.cdp = cdp;
     cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
       const frame = { data, w: Math.round(metadata.deviceWidth), h: Math.round(metadata.deviceHeight) };
@@ -776,7 +801,11 @@ export class UltronBrowser {
     await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 });
   }
 
-  async close() {
+  close() {
+    return this.#serial(() => this.#closeNow());
+  }
+
+  async #closeNow() {
     const ctx = this.context;
     this.#invalidate();
     this.context = null;

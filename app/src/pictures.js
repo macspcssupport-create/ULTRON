@@ -189,8 +189,11 @@ export function setFavorite(dir, name, favorite) {
     if (!full) return false;
     const st = lstatSync(full);
     const items = readIndex(dir);
-    const old = items[name] || cleanMeta({ source: 'file', bytes: st.size, createdAt: Math.round(st.mtimeMs) });
-    items[name] = cleanMeta({ ...old, favorite });
+    // Key the entry by the file's real name, whatever case was typed.
+    const key = basename(realpathSync(full));
+    for (const k of Object.keys(items)) if (k.toLowerCase() === key.toLowerCase() && k !== key) delete items[k];
+    const old = items[key] || cleanMeta({ source: 'file', bytes: st.size, createdAt: Math.round(st.mtimeMs) });
+    items[key] = cleanMeta({ ...old, favorite });
     return saveIndex(dir, items);
   } catch {
     return false;
@@ -228,12 +231,17 @@ export function removePicture(dir, name) {
     if (!isPlainImageName(name)) return false;
     const full = findPicture(dir, name);
     if (!full) return false;
+    const key = basename(realpathSync(full));
     rmSync(full);
     const items = readIndex(dir);
-    if (Object.prototype.hasOwnProperty.call(items, name)) {
-      delete items[name];
-      writeIndex(dir, items);
+    let changed = false;
+    for (const k of Object.keys(items)) {
+      if (k.toLowerCase() === key.toLowerCase()) {
+        delete items[k];
+        changed = true;
+      }
     }
+    if (changed) writeIndex(dir, items);
     return true;
   } catch {
     return false;

@@ -60,11 +60,16 @@ export class UsageStore {
     const raw = readJson(this.file, {});
     return isPlain(raw) ? raw : {};
   }
+  // Best effort: a usage total that cannot be saved must never break the reply that earned it.
   add(date, totals) {
-    const all = this.#all();
-    const key = dateKey(date) || localDate();
-    all[key] = addUsage(isPlain(all[key]) ? all[key] : undefined, totals);
-    writeJson(this.file, all);
+    try {
+      const all = this.#all();
+      const key = dateKey(date) || localDate();
+      all[key] = addUsage(isPlain(all[key]) ? all[key] : undefined, totals);
+      writeJson(this.file, all);
+    } catch {
+      // keep going: the reply matters more than the ledger
+    }
   }
   day(date) {
     const key = dateKey(date);

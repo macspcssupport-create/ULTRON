@@ -84,6 +84,19 @@ test('a chat list with malformed entries is rebuilt from the chat files', () => 
   assert.ok(typeof listed[0].updatedAt === 'number' && Number.isFinite(listed[0].updatedAt));
 }));
 
+test('damaged chat files are skipped, not listed or returned', () => withDir((dir) => {
+  const store = new ChatStore(dir);
+  const good = store.create('real chat');
+  const badId = '11111111-2222-4333-8444-555555555555';
+  writeFileSync(join(dir, `${badId}.json`), '{"messages":[]}');
+  writeFileSync(join(dir, '22222222-2222-4333-8444-555555555555.json'), '[]');
+  writeFileSync(join(dir, '33333333-2222-4333-8444-555555555555.json'), '5');
+  const listed = new ChatStore(dir).list();
+  assert.deepEqual(listed.map((c) => c.title), ['real chat']);
+  assert.equal(new ChatStore(dir).get(badId), null);
+  assert.equal(new ChatStore(dir).get(good.id).title, 'real chat');
+}));
+
 test('cached chats and list entries are detached copies', () => withDir((dir) => {
   const store = new ChatStore(dir);
   const chat = store.create('original');

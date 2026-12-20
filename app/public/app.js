@@ -243,12 +243,44 @@
   }
 
   // ---------------- markdown ----------------
+  // Pictures in an answer may only be inline data pictures. Remote ones are blocked before
+  // the cleaned HTML reaches the page (so nothing is fetched), then shown as plain links.
+  const MD_SAFE_IMG = /^data:image\/(?:png|jpe?g|gif|webp);base64,/i;
+  if (window.DOMPurify && !window.DOMPurify.__ultronSafeImg) {
+    window.DOMPurify.__ultronSafeImg = true;
+    window.DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+      if (!node || node.nodeType !== 1) return;
+      if (node.tagName === 'IMG') {
+        const src = node.getAttribute('src') || '';
+        if (MD_SAFE_IMG.test(src)) {
+          node.removeAttribute('srcset');
+        } else {
+          if (src) node.setAttribute('data-ultron-src', src);
+          node.removeAttribute('src');
+          node.removeAttribute('srcset');
+        }
+      } else {
+        node.removeAttribute('srcset');
+        node.removeAttribute('poster');
+      }
+    });
+  }
   function renderMarkdown(el, text) {
     const raw = window.marked ? window.marked.parse(text || '', { gfm: true, breaks: false }) : (text || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     el.innerHTML = window.DOMPurify
-      ? window.DOMPurify.sanitize(raw, { FORBID_ATTR: ['style'], FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'button', 'textarea', 'select', 'object', 'embed'] })
+      ? window.DOMPurify.sanitize(raw, { FORBID_ATTR: ['style', 'srcset', 'poster', 'background'], FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'button', 'textarea', 'select', 'object', 'embed', 'picture', 'source', 'video', 'audio', 'track'] })
       : '';
     for (const a of $$('a[href]', el)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+    // A reply never loads a picture from the internet by itself: an outside image becomes
+    // a link, so reading an answer cannot ping a stranger's server.
+    for (const img of $$('img', el)) {
+      const src = img.getAttribute('src') || '';
+      if (MD_SAFE_IMG.test(src)) continue;
+      const blocked = img.getAttribute('data-ultron-src') || '';
+      const label = img.getAttribute('alt') || 'image';
+      if (/^https?:\/\//i.test(blocked)) img.replaceWith(h('a', { href: blocked, target: '_blank', rel: 'noopener noreferrer' }, label));
+      else img.remove();
+    }
     for (const pre of $$('pre', el)) {
       const code = $('code', pre) || pre;
       pre.append(h('button', { class: 'copy', type: 'button', onclick: () => copyText(code.textContent, 'Code copied') }, 'Copy'));
@@ -633,7 +665,7 @@
     else if (mini.hasAnswer) miniOpenAnswer();
   }
 
-  async function miniReply(text, error) {
+  async function miniReply(text, error, pictures = []) {
     if (!mini.on) return;
     const full = String(text || '').trim();
     const err = error ? String(error) : '';
@@ -645,6 +677,13 @@
     mini.answerOpen = false;
     const bodyEl = $('#miniAnswerBody');
     if (bodyEl) renderMarkdown(bodyEl, body);
+    // A picture made or found in the strip shows with the reply, not only in the big window.
+    const picsEl = $('#miniAnswerPics');
+    if (picsEl) {
+      const srcs = toolPictures(pictures);
+      picsEl.replaceChildren(...srcs.map((src) => h('img', { src, alt: 'Picture from Ultron' })));
+      picsEl.hidden = !srcs.length;
+    }
     const note = $('#miniAnswerNote');
     if (note) note.textContent = err ? 'ULTRON · STOPPED EARLY' : 'ULTRON · REPLY';
     clearMiniAnswerClasses();
@@ -1107,22 +1146,27 @@
     input.addEventListener('blur', () => {
       setTimeout(() => {
         if (done || document.querySelector('.chat-rename') !== input) return;
+        if (input._ultronKeep) return; // the list put the same field back: sir is still typing
         save();
       }, 0);
     });
     input.addEventListener('click', (e) => e.stopPropagation());
     input.addEventListener('dblclick', (e) => e.stopPropagation());
     requestAnimationFrame(() => { input.focus(); input.select(); });
-    return h('div', { class: 'chat-item renaming' }, h('span', { class: 't' }, input));
+    return h('div', { class: 'chat-item renaming', 'data-chat-id': c.id }, h('span', { class: 't' }, input));
   }
 
   function chatRow(c) {
     if (renaming && renaming.id === c.id) return chatRenameRow(c);
     const pinned = c.pinned === true;
-    return h('button', {
+    return h('div', {
       class: `chat-item${c.id === state.chatId ? ' active' : ''}${pinned ? ' pinned' : ''}`,
-      title: c.title, 'data-chat-id': c.id,
+      title: c.title, 'data-chat-id': c.id, role: 'button', tabindex: '0',
       onclick: (e) => { if (e.detail > 1) return; openChat(c.id); },
+      onkeydown: (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(c.id); }
+      },
     },
       chatBadge(c.title),
       // Double-click (or two quick clicks, which the first click's re-render can split) starts a rename.
@@ -1156,6 +1200,13 @@
     const raw = input.value.trim();
     const q = raw.toLowerCase();
     const chats = [...(state.data?.chats || [])].sort(byPinnedThenRecent);
+    // A name being edited keeps its same field across list refreshes (the 60 s state
+    // poll must not steal focus or select the text again).
+    const renamingRow = renaming ? list.querySelector('.chat-item.renaming') : null;
+    const keepRename = renamingRow && renamingRow.dataset.chatId === renaming.id ? renamingRow : null;
+    const keepInput = keepRename?.querySelector('.chat-rename') || null;
+    const keepFocus = Boolean(keepInput && document.activeElement === keepInput);
+    if (keepInput) keepInput._ultronKeep = true;
     list.replaceChildren();
     let group = null;
     let titleShown = 0;
@@ -1166,7 +1217,11 @@
       matched.add(c.id);
       const g = c.pinned === true ? 'Pinned' : groupLabel(c.updatedAt);
       if (g !== group) { group = g; list.append(h('div', { class: 'chat-group' }, g)); }
-      list.append(chatRow(c));
+      list.append(renaming && keepRename && renaming.id === c.id ? keepRename : chatRow(c));
+    }
+    if (keepInput) {
+      if (keepFocus && keepInput.isConnected && document.activeElement !== keepInput) keepInput.focus({ preventScroll: true });
+      setTimeout(() => { keepInput._ultronKeep = false; }, 0);
     }
     const ready = Boolean(q) && chatHits.query === q && !chatHits.loading;
     const hits = ready ? chatHits.hits.filter((x) => x && typeof x.chatId === 'string' && x.chatId && typeof x.snippet === 'string') : [];
@@ -1535,6 +1590,7 @@
     mcp__ultron__generate_image: (i) => ['Generated a picture', i.prompt],
     mcp__ultron__find_image: (i) => ['Found a picture', i.query],
     mcp__ultron__computer: (i) => screenLabel(i),
+    mcp__ultron__open: (i) => ['Opened on your PC', i.target || ''],
     mcp__ultron__watch_folder: (i) => ['Started watching a folder', i.folder],
     mcp__ultron__list_watchers: () => ['Checked its watchers', ''],
     mcp__ultron__stop_watcher: (i) => ['Stopped a watcher', i.title],
@@ -1557,7 +1613,7 @@
     mcp__ultron__list_tasks: () => ['Checked its schedule', ''],
     mcp__ultron__cancel_task: (i) => ['Cancelled a task', i.task],
   };
-  const TOOL_ICONS = { Bash: 'terminal', PowerShell: 'terminal', Read: 'file', Write: 'file', Edit: 'file', Glob: 'search', Grep: 'search', WebSearch: 'globe', WebFetch: 'globe', Task: 'agent', Agent: 'agent', Skill: 'bolt', mcp__ultron__screenshot: 'eye', mcp__ultron__recall: 'search', mcp__ultron__context_map: 'brain', mcp__ultron__open_dot: 'brain', mcp__ultron__save_skill: 'bolt', mcp__ultron__forget_skill: 'bolt', mcp__ultron__schedule_task: 'clock', mcp__ultron__list_tasks: 'clock', mcp__ultron__cancel_task: 'clock', mcp__ultron__watch_folder: 'eye', mcp__ultron__list_watchers: 'eye', mcp__ultron__stop_watcher: 'eye', mcp__ultron__ask_sir: 'agent', mcp__ultron__remember: 'brain', mcp__ultron__forget: 'brain', mcp__ultron__project_list: 'file', mcp__ultron__project_open: 'file', mcp__ultron__project_save: 'file', mcp__ultron__cost_guide: 'gauge', mcp__ultron__sandbox_start: 'shield', mcp__ultron__sandbox_run: 'terminal', mcp__ultron__sandbox_stop: 'shield', mcp__ultron__generate_image: 'eye', mcp__ultron__find_image: 'eye', mcp__ultron__web_search: 'search' };
+  const TOOL_ICONS = { Bash: 'terminal', PowerShell: 'terminal', Read: 'file', Write: 'file', Edit: 'file', Glob: 'search', Grep: 'search', WebSearch: 'globe', WebFetch: 'globe', Task: 'agent', Agent: 'agent', Skill: 'bolt', mcp__ultron__screenshot: 'eye', mcp__ultron__recall: 'search', mcp__ultron__context_map: 'brain', mcp__ultron__open_dot: 'brain', mcp__ultron__save_skill: 'bolt', mcp__ultron__forget_skill: 'bolt', mcp__ultron__schedule_task: 'clock', mcp__ultron__list_tasks: 'clock', mcp__ultron__cancel_task: 'clock', mcp__ultron__watch_folder: 'eye', mcp__ultron__list_watchers: 'eye', mcp__ultron__stop_watcher: 'eye', mcp__ultron__ask_sir: 'agent', mcp__ultron__remember: 'brain', mcp__ultron__forget: 'brain', mcp__ultron__project_list: 'file', mcp__ultron__project_open: 'file', mcp__ultron__project_save: 'file', mcp__ultron__cost_guide: 'gauge', mcp__ultron__sandbox_start: 'shield', mcp__ultron__sandbox_run: 'terminal', mcp__ultron__sandbox_stop: 'shield', mcp__ultron__generate_image: 'eye', mcp__ultron__find_image: 'eye', mcp__ultron__web_search: 'search', mcp__ultron__open: 'globe' };
   function toolIcon(name, input = {}) {
     if (name === 'mcp__ultron__computer') return actsOnScreen(input || {}) ? 'mouse' : 'eye';
     return TOOL_ICONS[name] || (name.startsWith('mcp__ultron__browser_') ? 'globe' : name.startsWith('mcp__ultron__') ? 'chart' : 'bolt');
@@ -1572,7 +1628,7 @@
     mcp__ultron__schedule_task: ['schedule', 'Schedule'], mcp__ultron__list_tasks: ['schedule', 'Schedule'], mcp__ultron__cancel_task: ['schedule', 'Schedule'], mcp__ultron__watch_folder: ['schedule', 'Watch'], mcp__ultron__list_watchers: ['schedule', 'Watch'], mcp__ultron__stop_watcher: ['schedule', 'Watch'],
     mcp__ultron__ask_sir: ['inbox', 'Ask'], mcp__ultron__project_list: ['projects', 'Project'], mcp__ultron__project_open: ['projects', 'Project'], mcp__ultron__project_save: ['projects', 'Project'],
     mcp__ultron__sandbox_start: ['code', 'Sandbox'], mcp__ultron__sandbox_run: ['code', 'Sandbox'], mcp__ultron__sandbox_stop: ['code', 'Sandbox'],
-    mcp__ultron__generate_image: ['web', 'Image'], mcp__ultron__find_image: ['web', 'Image'], mcp__ultron__web_search: ['web', 'Web'],
+    mcp__ultron__generate_image: ['web', 'Image'], mcp__ultron__find_image: ['web', 'Image'], mcp__ultron__web_search: ['web', 'Web'], mcp__ultron__open: ['web', 'Open'],
   };
   function toolTag(name, input = {}) {
     if ((name === 'Bash' || name === 'PowerShell') && /\b(ffmpeg|ffprobe|yt-dlp)\b/i.test(String(input?.command || ''))) return ['video', 'Video'];
@@ -2171,6 +2227,7 @@
     let curText = null;
     let curTextValue = '';
     let fullText = '';
+    let turnPics = [];
     let rafPending = false;
     const tools = new Map();
     const reply = {};
@@ -2258,7 +2315,10 @@
         case 'tool_end':
           tools.get(ev.id)?.finish(ev.output, ev.isError, ev.images);
           browserDriving(ev.id, false);
-          if (PICTURE_TOOL_RE.test(String(ev.name || ''))) picturesChanged();
+          if (PICTURE_TOOL_RE.test(String(ev.name || ''))) {
+            picturesChanged();
+            if (mini.on && Array.isArray(ev.images)) turnPics.push(...ev.images);
+          }
           break;
         case 'confirm': {
           if (mini.on) miniConfirm(ev, chatId);
@@ -2368,7 +2428,7 @@
       if (state.chatId === chatId) renderUsage();
       metaBar(shell.meta, fullText.trim(), reply, chatId);
       if (chatId) { state.busy.delete(chatId); state.live.delete(chatId); state.endedAt.set(chatId, Date.now()); }
-      if (mini.on) miniReply(fullText, reply.error);
+      if (mini.on) miniReply(fullText, reply.error, turnPics);
       updateComposer();
       mindLive(false, plainLine(fullText) || undefined);
       if (state.chatId === chatId) updateFresh(lastTurnContext);
@@ -2899,7 +2959,7 @@
         else if (state.data.mini !== true && mini.on) setMiniUi(false);
       }
       if (mini.on) syncMiniConfirm(); // a pending OK comes back after a reload in the strip
-      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.12, then 10.12.1 after a self-upgrade
+      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.13, then 10.13.1 after a self-upgrade
       applySettings(); // also renders the status line
       Promise.resolve(bootRun.closed).then(sizeWelcomeBrain); // it reads every chat: after the start-up screen
       renderChatList();
