@@ -1316,244 +1316,224 @@ html[data-effects="off"] .jump-latest { animation: none; }
 .lightbox-save, .lightbox-open { padding: 5px 10px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
 .lightbox-close { position: absolute; top: 8px; right: 8px; z-index: 3; background: rgba(10, 10, 14, .72); color: #fff; }
 
-/* ---------- v10.9: minimize strip (Obsidian Drop liquid sheet) ---------- */
-/* Active while <html class="mini">: the window is a borderless obsidian sheet fused to the top
-   edge of the screen, with 30px bottom corners and a pendant drop lip at the centre. The OS
-   region in hands.ps1 cuts this exact silhouette; everything except #miniStrip is hidden. */
-html.mini, html.mini body { background: #040204 !important; height: 100%; overflow: hidden !important; }
+/* ---------- v10.11: minimize strip (Ink Slip — one quiet obsidian slip fused to the top edge) ---------- */
+/* Active while <html class="mini">: the window is a plain borderless slip stuck to the top edge.
+   Windows 11 rounds the two visible bottom corners with the desktop compositor (smooth 8px);
+   the page paints one flat obsidian surface and never draws a border, outline, lip or glow.
+   The tuck chevron lives in the action row and only shows while a reply is stored. */
+html.mini, html.mini body {
+  background: #08060A !important; height: 100%; overflow: hidden !important;
+  border: 0 !important; outline: none !important; box-shadow: none !important;
+}
+html.mini body::before, html.mini body::after { display: none !important; }
 html.mini body > *:not(#miniStrip) { display: none !important; }
 #miniStrip[hidden] { display: none !important; }
 #miniStrip {
-  --lip-protrude: 14px;
   position: fixed; inset: 0; width: 100vw; height: 100vh; box-sizing: border-box;
-  display: block; overflow: hidden; background: #040204; color: #f8eef0;
-  font: 460 16px/1.25 Inter, "Segoe UI", var(--font), sans-serif;
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 0; outline: none; box-shadow: none;
+  border-radius: 0 0 8px 8px; /* matches the OS curve; DWM clips the real window to it */
+  background-color: #08060A;
+  background-image:
+    radial-gradient(380px 110px at 50% -64px, rgba(255, 72, 94, .10), transparent 72%),
+    linear-gradient(180deg, #0A070C 0%, #08060A 58%, #070509 100%);
+  color: #EDE4E7;
+  font: 450 14.5px/19px "Segoe UI", var(--font), Inter, sans-serif;
   -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none;
 }
-#miniStrip *, #miniStrip *::before, #miniStrip *::after { box-sizing: border-box; }
-.mini-shell {
-  position: relative; height: calc(100% - 14px); min-height: 64px; display: flex; flex-direction: column;
-  overflow: hidden; border-radius: 0 0 30px 30px;
-  background:
-    radial-gradient(760px 70px at 50% -26px, rgba(255, 106, 61, .13), transparent 72%),
-    radial-gradient(460px 190px at 8% -40%, rgba(255, 59, 82, .12), transparent 70%),
-    linear-gradient(180deg, #0a0508 0%, #070306 54%, #040204 100%);
-}
-.mini-shell::before {
-  content: ""; position: absolute; left: -10%; right: -10%; top: -20px; height: 90px; z-index: 0;
-  pointer-events: none; opacity: .9;
-  background: radial-gradient(360px 46px at 34% 40%, rgba(255, 106, 61, .08), transparent 72%);
-  animation: mini-meniscus 7s ease-in-out infinite alternate;
-}
-@keyframes mini-meniscus { to { transform: translateX(18%); opacity: .55; } }
+#miniStrip *, #miniStrip *::before, #miniStrip *::after { box-sizing: border-box; border: 0; outline: none; }
 
 .mini-bar {
-  position: relative; z-index: 1; flex: 0 0 64px; height: 64px; min-width: 0; margin: 0;
-  display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 12px;
-  padding: 0 16px 0 20px;
+  position: relative; z-index: 1; flex: 0 0 56px; height: 56px; min-width: 0; margin: 0;
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center;
+  column-gap: 12px; padding: 0 14px 0 18px;
 }
+/* Quiet ember bead: dark ruby glass, no ring */
 .mini-orb {
-  width: 30px; height: 30px; border-radius: 50%; flex: 0 0 auto; display: block;
-  background: radial-gradient(circle at 35% 28%, #ffe3da 0%, #ff8a6c 20%, #ff3b52 52%, #6e0718 78%, #160006 100%);
-  box-shadow: 0 0 18px rgba(255, 50, 68, .42), inset -4px -6px 10px rgba(40, 0, 8, .6), inset 2px 3px 6px rgba(255, 225, 214, .28);
-  transition: box-shadow .3s ease, filter .3s ease;
+  width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto; display: block;
+  background: radial-gradient(circle at 36% 30%, #FF7C84 0%, #D5223F 42%, #5A0816 78%, #1C0207 100%);
+  box-shadow: 0 0 8px rgba(213, 34, 63, .28), inset -2px -2px 4px rgba(10, 0, 4, .55);
+  transition: box-shadow .3s ease, filter .3s ease, transform .3s ease;
 }
-.mini-strip.mini-busy .mini-orb { animation: mini-wobble 2.2s ease-in-out infinite; }
+.mini-strip.mini-busy .mini-orb { animation: mini-wobble 2.1s ease-in-out infinite; }
 .mini-strip.mini-watch .mini-orb {
-  box-shadow: 0 0 20px rgba(255, 60, 72, .5), inset 0 0 0 5px rgba(4, 2, 4, .58), inset 0 0 12px 5px rgba(255, 160, 135, .5);
+  box-shadow: 0 0 12px rgba(255, 48, 72, .5), inset 0 0 0 3px rgba(8, 6, 10, .7), inset 0 0 7px 3px rgba(255, 92, 108, .5);
 }
 @keyframes mini-wobble {
   0%, 100% { border-radius: 50%; transform: scale(1); }
-  50% { border-radius: 52% 48% 55% 45% / 47% 52% 45% 55%; transform: scale(1.06); }
+  38% { border-radius: 54% 46% 52% 48% / 45% 55% 47% 53%; transform: scale(1.08); }
+  72% { border-radius: 46% 54% 48% 52% / 53% 46% 55% 45%; transform: scale(.97); }
 }
-.mini-center { min-width: 0; display: grid; gap: 3px; }
+.mini-center { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
 #miniInput {
-  width: 100%; min-width: 0; height: 22px; padding: 0; margin: 0;
-  background: transparent; border: 0; outline: none; border-radius: 12px;
-  color: #f8eef0; font: 460 16px/22px Inter, "Segoe UI", var(--font), sans-serif; caret-color: #ff5a4f;
-  user-select: text; -webkit-user-select: text;
+  width: 100%; min-width: 0; height: 19px; padding: 0; margin: 0;
+  background: transparent; border: 0; outline: none; box-shadow: none;
+  color: #EDE4E7; font: 450 14.5px/19px "Segoe UI", var(--font), Inter, sans-serif; letter-spacing: -.003em;
+  caret-color: #ff4d63; user-select: text; -webkit-user-select: text;
 }
-#miniInput::placeholder { color: #7e6870; opacity: 1; }
+#miniInput::placeholder { color: #87747D; opacity: 1; }
 #miniInput:focus, #miniInput:focus-visible { outline: none; box-shadow: none; }
-.mini-sub { display: flex; align-items: center; gap: 8px; min-width: 0; height: 16px; }
+.mini-sub { display: flex; align-items: center; gap: 10px; min-width: 0; height: 13px; }
 .mini-status {
   flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font: 500 10px/1.2 "JetBrains Mono", Consolas, monospace; letter-spacing: .12em; text-transform: uppercase;
-  color: #937b83; transition: color .2s ease;
+  font: 500 11px/13px "Segoe UI", var(--font), Inter, sans-serif; letter-spacing: .005em;
+  color: #89777F; transition: color .2s ease;
 }
-.mini-strip.mini-watch .mini-status { color: #ffb39f; }
-.mini-strip.mini-confirm-on .mini-status { color: #ffcf9a; }
-.mini-strip.mini-done .mini-status { color: #c9b4ba; }
-.mini-strip.mini-error .mini-status { color: #ff8a7d; }
-.mini-strip.mini-error .mini-orb { filter: saturate(.55) brightness(.82); }
-.mini-confirm { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.mini-strip.mini-busy .mini-status { color: #b98c97; }
+.mini-strip.mini-watch .mini-status { color: #ff9f94; }
+.mini-strip.mini-confirm-on .mini-status { color: #f6be92; }
+.mini-strip.mini-done .mini-status { color: #9c828c; }
+.mini-strip.mini-error .mini-status { color: #ff7770; }
+.mini-strip.mini-error .mini-orb { filter: saturate(.5) brightness(.8); }
+.mini-confirm { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
 .mini-confirm[hidden] { display: none !important; }
 .mini-allow, .mini-deny {
-  height: 22px; padding: 0 11px; border: 0; border-radius: 999px; cursor: pointer;
-  display: inline-flex; align-items: center; font: 600 11px/1 Inter, "Segoe UI", var(--font), sans-serif;
-  transition: background .16s ease, color .16s ease, filter .16s ease, box-shadow .16s ease;
+  /* 19px hit area with a -3px margin: the text stays on the 13px status line. */
+  height: 19px; padding: 0 3px; margin: -3px 0; border: 0; background: transparent; cursor: pointer;
+  display: inline-flex; align-items: center;
+  font: 650 10.5px/13px "Segoe UI", var(--font), Inter, sans-serif;
+  transition: color .16s ease;
 }
-.mini-allow {
-  color: #fff7f5; background: linear-gradient(180deg, #ff6a54, #c81c35);
-  box-shadow: 0 5px 14px rgba(255, 59, 82, .32), inset 0 1px 0 rgba(255, 220, 208, .26);
-}
-.mini-allow:hover { filter: brightness(1.1); }
-.mini-deny { color: #d9c4c9; background: rgba(255, 150, 140, .09); }
-.mini-deny:hover { background: rgba(255, 150, 140, .16); color: #fff7f7; }
-.mini-allow:focus-visible, .mini-deny:focus-visible {
-  outline: none; box-shadow: 0 0 0 3px rgba(255, 59, 82, .3), 0 0 16px rgba(255, 59, 82, .3);
-}
-.mini-actions { display: flex; align-items: center; gap: 4px; }
+.mini-allow { color: #FF939D; }
+.mini-allow:hover { color: #ffb6bc; }
+.mini-deny { color: #8D7A82; font-weight: 600; }
+.mini-deny:hover { color: #EDE4E7; }
+.mini-allow:focus-visible, .mini-deny:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 2px; }
+.mini-actions { display: flex; align-items: center; gap: 3px; }
 .mini-btn {
-  width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; flex: 0 0 auto;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; color: #b49da4; cursor: pointer;
-  transition: background .16s ease, color .16s ease, transform .16s ease, opacity .16s ease;
+  background: transparent; color: #86727B; cursor: pointer;
+  transition: background .16s ease, color .16s ease, opacity .16s ease, filter .16s ease;
 }
-.mini-btn svg { width: 17px; height: 17px; }
-.mini-btn:hover { background: rgba(255, 106, 90, .10); color: #f8eef0; }
-.mini-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(255, 59, 82, .3), 0 0 16px rgba(255, 59, 82, .28); }
-.mini-btn:disabled { opacity: .38; cursor: default; }
+.mini-btn svg {
+  width: 14px; height: 14px; display: block; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.mini-btn:hover { background: rgba(255, 255, 255, .055); color: #EDE4E7; }
+.mini-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(255, 59, 82, .32); }
+.mini-btn:disabled { opacity: .34; cursor: default; }
 .mini-send {
-  width: 38px; height: 34px; color: #fff9f7;
-  background: radial-gradient(circle at 36% 26%, #ffd3c7 0%, #ff8a6a 24%, #ff3b52 56%, #8e0c22 100%);
-  box-shadow: 0 8px 22px rgba(255, 45, 66, .34), inset 0 2px 5px rgba(255, 220, 205, .28), inset 0 -5px 8px rgba(60, 0, 10, .55);
+  width: 28px; height: 28px; margin: 0 2px; color: #FFF6F7;
+  background: radial-gradient(circle at 38% 28%, #EC3C56 0%, #C21D38 58%, #7C0E21 100%);
+  box-shadow: 0 3px 10px rgba(194, 29, 56, .28);
 }
-.mini-send:hover { background: radial-gradient(circle at 36% 26%, #ffe0d6 0%, #ff9778 24%, #ff455c 56%, #960e26 100%); color: #fff; }
-.mini-send:disabled { opacity: .72; filter: saturate(.55) brightness(.82); cursor: default; }
-.mini-send .i-stop { display: none; }
+.mini-send svg { width: 13px; height: 13px; stroke-width: 2; }
+.mini-send:hover:not(:disabled) { filter: brightness(1.08); color: #fff; }
+.mini-send:disabled { opacity: .38; filter: saturate(.35) brightness(.75); box-shadow: none; cursor: default; }
+.mini-send .i-stop { display: none; fill: currentColor; stroke: none; }
 .mini-send.busy .i-send { display: none; }
 .mini-send.busy .i-stop { display: block; }
-#miniMic.listening { color: #ff6a5f; background: rgba(255, 59, 82, .16); }
+#miniMic.listening { color: #ff5868; background: rgba(255, 42, 68, .16); }
+/* Tuck chevron: a bare 22px glyph that exists only while a reply is stored. Up folds the
+   reply away; down reopens it. */
+.mini-tuck { display: none; width: 24px; color: #9A848D; }
+.mini-tuck svg { width: 13px; height: 13px; stroke-width: 1.9; transform: rotate(180deg); transition: transform .28s cubic-bezier(.16, 1, .3, 1), color .16s ease; }
+.mini-strip.mini-has-answer .mini-tuck { display: inline-flex; opacity: 1; }
+.mini-strip.mini-open .mini-tuck svg { transform: rotate(0deg); }
+.mini-tuck:hover { background: transparent; color: #CBB9BF; }
 
-/* Dropped reply sheet: the same obsidian coat, recessed under the bar by shadow only. */
+/* Dropped reply sheet: pours straight out of the bar. No divider; only a soft top shade. */
 .mini-answer {
   display: none; position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 10px 30px 54px 62px; scrollbar-width: thin; scrollbar-color: rgba(255, 96, 116, .5) transparent;
-  box-shadow: inset 0 18px 22px -18px rgba(0, 0, 0, .9), inset 0 42px 60px -50px rgba(255, 59, 82, .14);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 36px), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 36px), transparent 100%);
+  padding: 6px 26px 24px 44px; scrollbar-width: thin; scrollbar-color: rgba(213, 42, 68, .32) transparent;
+  box-shadow: inset 0 12px 16px -14px rgba(0, 0, 0, .9);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
 }
-.mini-answer::-webkit-scrollbar { width: 6px; }
+.mini-answer::-webkit-scrollbar { width: 5px; }
 .mini-answer::-webkit-scrollbar-track { background: transparent; }
-.mini-answer::-webkit-scrollbar-thumb { background: rgba(255, 96, 116, .42); border-radius: 6px; }
-.mini-open .mini-answer { display: block; animation: mini-drop .52s cubic-bezier(.16, 1, .3, 1) both; }
+.mini-answer::-webkit-scrollbar-thumb { background: rgba(213, 42, 68, .30); border-radius: 5px; }
+.mini-open .mini-answer { display: block; animation: mini-drop .40s cubic-bezier(.16, 1, .3, 1) both; }
 .mini-measuring .mini-answer {
-  display: block !important; position: absolute; left: 0; right: 0; top: 64px; height: auto; max-height: none;
+  display: block !important; position: absolute; left: 0; right: 0; top: 56px; height: auto; max-height: none;
   overflow: visible; visibility: hidden; pointer-events: none; animation: none !important; -webkit-mask-image: none; mask-image: none;
 }
 .mini-answer-eyebrow {
-  margin: 0 0 8px; font: 700 8.5px/1.2 Silkscreen, "JetBrains Mono", monospace; letter-spacing: .16em;
-  text-transform: uppercase; color: #ff8f9b; opacity: .85; user-select: none; -webkit-user-select: none;
+  margin: 4px 0 9px; font: 700 8.5px/1 "JetBrains Mono", Consolas, ui-monospace, monospace; letter-spacing: .17em;
+  text-transform: uppercase; color: #C46976; user-select: none; -webkit-user-select: none;
 }
-.mini-answer-error .mini-answer-eyebrow { color: #ffb39f; }
+.mini-answer-error .mini-answer-eyebrow { color: #ff9c90; }
 .mini-answer .md {
-  font: 420 14.5px/1.64 Inter, "Segoe UI", var(--font), sans-serif; color: #f8eef0; overflow-wrap: anywhere;
+  font: 450 13.5px/1.62 "Segoe UI", var(--font), Inter, sans-serif; color: #D9CFD3; overflow-wrap: anywhere;
   user-select: text; -webkit-user-select: text;
 }
-.mini-open .mini-answer .md { animation: mini-text-in .46s .06s cubic-bezier(.16, 1, .3, 1) both; }
+.mini-open .mini-answer .md { animation: mini-text-in .36s .04s cubic-bezier(.16, 1, .3, 1) both; }
 .mini-answer .md > :first-child { margin-top: 0; }
 .mini-answer .md > :last-child { margin-bottom: 0; }
-.mini-answer .md p { margin: 0 0 10px; }
+.mini-answer .md p { margin: 0 0 9px; }
 .mini-answer .md h1, .mini-answer .md h2, .mini-answer .md h3, .mini-answer .md h4 {
-  margin: 14px 0 6px; color: #fff7f7; font-weight: 620; line-height: 1.3; letter-spacing: -.01em;
+  margin: 12px 0 5px; color: #F4ECEF; font-weight: 620; line-height: 1.3; letter-spacing: -.01em;
 }
-.mini-answer .md h1 { font-size: 19px; }
-.mini-answer .md h2 { font-size: 17px; }
-.mini-answer .md h3 { font-size: 15.5px; }
-.mini-answer .md h4 { font-size: 14.5px; }
-.mini-answer .md ul, .mini-answer .md ol { margin: 0 0 10px; padding-left: 20px; }
-.mini-answer .md li { margin: 3px 0; }
-.mini-answer .md li::marker { color: #ff8a7d; }
-.mini-answer .md strong { color: #fff7f7; font-weight: 650; }
-.mini-answer .md em { color: #ecd9de; }
-.mini-answer .md a { color: #ff8f89; text-decoration: none; border-bottom: 1px solid rgba(255, 106, 61, .28); }
-.mini-answer .md a:hover { border-bottom-color: #ff8f89; }
-.mini-answer .md code { font: 500 12.5px/1.5 "JetBrains Mono", Consolas, monospace; }
+.mini-answer .md h1 { font-size: 17px; }
+.mini-answer .md h2 { font-size: 15.5px; }
+.mini-answer .md h3 { font-size: 14.5px; }
+.mini-answer .md h4 { font-size: 14px; }
+.mini-answer .md ul, .mini-answer .md ol { margin: 0 0 9px; padding-left: 18px; }
+.mini-answer .md li { margin: 2px 0; }
+.mini-answer .md li::marker { color: #c43a4f; }
+.mini-answer .md strong { color: #F7F0F2; font-weight: 650; }
+.mini-answer .md em { color: #dcc8ce; }
+.mini-answer .md a { color: #ff8a95; text-decoration: none; border-bottom: 0; }
+.mini-answer .md a:hover { color: #ffa0a8; }
+.mini-answer .md code { font: 500 11.5px/1.58 "JetBrains Mono", Consolas, ui-monospace, monospace; }
 .mini-answer .md :not(pre) > code {
-  padding: 2px 6px; border: 0; border-radius: 7px; background: rgba(255, 90, 110, .09); color: #ffd9d3;
+  padding: 2px 5px; border: 0; border-radius: 4px; background: #100C12; color: #E7B3BA;
 }
 .mini-answer .md pre {
-  margin: 0 0 12px; padding: 13px 15px; border: 0; border-radius: 14px; background: #050305;
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 106, 90, .06); overflow-x: auto;
+  margin: 0 0 10px; padding: 10px 12px; border: 0; border-radius: 6px; background: #0D0A0F;
+  box-shadow: none; overflow-x: auto;
 }
-.mini-answer .md pre code { padding: 0; border: 0; background: none; font-size: 12.5px; line-height: 1.55; color: #f3dfe3; }
+.mini-answer .md pre code { padding: 0; border: 0; background: none; font-size: 11.5px; line-height: 1.58; color: #C9B6BC; }
 .mini-answer .md pre .copy {
-  padding: 3px 8px; border: 0; border-radius: 7px; background: rgba(255, 90, 110, .10); color: #ffb3a8;
-  font: 500 11px/1.2 "JetBrains Mono", Consolas, monospace; cursor: pointer; opacity: 0;
-  transition: opacity .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease;
+  padding: 3px 7px; border: 0; border-radius: 5px; background: #17121A; color: #E7B3BA;
+  font: 500 10.5px/1.2 "JetBrains Mono", Consolas, ui-monospace, monospace; cursor: pointer; opacity: 0;
+  transition: opacity .15s ease, background .15s ease, color .15s ease;
 }
 .mini-answer .md pre:hover .copy, .mini-answer .md pre .copy:focus-visible { opacity: 1; }
-.mini-answer .md pre .copy:hover { background: rgba(255, 90, 110, .18); color: #fff7f7; }
-.mini-answer .md pre .copy:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(255, 59, 82, .28); }
+.mini-answer .md pre .copy:hover { background: #221923; color: #faf0f2; }
+.mini-answer .md pre .copy:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(255, 59, 82, .32); }
 .mini-answer .md blockquote {
-  margin: 0 0 10px; padding: 5px 12px; border: 0; border-radius: 9px; color: #d9c4ca;
-  background: linear-gradient(90deg, rgba(255, 59, 82, .10), rgba(255, 59, 82, 0) 70%);
+  margin: 0 0 9px; padding: 4px 11px; border: 0; border-radius: 6px; color: #cfb9c0;
+  background: linear-gradient(90deg, rgba(255, 42, 68, .10), rgba(255, 42, 68, 0) 70%);
 }
-.mini-answer .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 12px; font-size: 13.5px; }
-.mini-answer .md th, .mini-answer .md td { padding: 6px 12px 6px 0; border: 0; text-align: left; vertical-align: top; }
-.mini-answer .md th { color: #ffb3a8; font: 600 10px/1.3 "JetBrains Mono", Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; }
-.mini-answer .md td { box-shadow: inset 0 -1px 0 rgba(255, 120, 110, .07); }
-.mini-answer .md hr { height: 1px; margin: 14px 0; border: 0; background: rgba(255, 120, 120, .12); }
-.mini-answer .md img { max-width: 100%; border-radius: 12px; }
+.mini-answer .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 10px; font-size: 13px; }
+.mini-answer .md th, .mini-answer .md td { padding: 5px 10px 5px 0; border: 0; text-align: left; vertical-align: top; }
+.mini-answer .md th { background: none; color: #e58d98; font: 600 9.5px/1.3 "JetBrains Mono", Consolas, ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.mini-answer .md td { box-shadow: inset 0 -1px 0 rgba(255, 80, 96, .08); }
+.mini-answer .md hr { height: 1px; margin: 12px 0; border: 0; background: rgba(255, 80, 96, .12); }
+.mini-answer .md img { max-width: 100%; border-radius: 8px; }
 @keyframes mini-drop {
-  from { opacity: 0; transform: translateY(-22px) scaleY(.90); filter: blur(7px); }
+  from { opacity: 0; transform: translateY(-12px) scaleY(.96); filter: blur(4px); }
   to { opacity: 1; transform: translateY(0) scaleY(1); filter: blur(0); }
 }
-@keyframes mini-text-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
-.mini-closing .mini-answer { animation: mini-fold .16s ease-in both; pointer-events: none; }
-@keyframes mini-fold { to { opacity: 0; transform: translateY(-14px) scaleY(.94); filter: blur(4px); } }
-
-/* Pendant drop lip: 176 x 30, overlaps the shell by 16px and hangs 14px below it. */
-.mini-lip {
-  position: absolute; z-index: 3; left: 50%; bottom: 0; width: min(176px, calc(100vw - 68px)); height: 30px;
-  transform: translateX(-50%); padding: 0; border: 0; cursor: pointer;
-  display: grid; place-items: center; border-radius: 0 0 15px 15px; color: #ffd8d2;
-  background:
-    radial-gradient(140px 30px at 50% 104%, rgba(255, 59, 82, .26), transparent 76%),
-    linear-gradient(180deg, #090407 0%, #060305 55%, #040204 100%);
-  box-shadow: inset 0 -1px 0 rgba(255, 140, 120, .10), inset 0 -10px 16px rgba(255, 59, 82, .10);
-  transition: color .2s ease, filter .2s ease, box-shadow .2s ease;
-}
-.mini-lip:hover:not(:disabled) {
-  color: #fff7f5; filter: brightness(1.16);
-  box-shadow: inset 0 -1px 0 rgba(255, 170, 150, .22), inset 0 -12px 20px rgba(255, 59, 82, .26);
-}
-.mini-lip:focus-visible { outline: none; box-shadow: inset 0 0 0 2px rgba(255, 110, 100, .48), inset 0 -12px 20px rgba(255, 59, 82, .24); }
-.mini-lip:disabled { cursor: default; }
-.mini-lip svg {
-  position: relative; width: 16px; height: 16px; opacity: 0; transform: rotate(180deg);
-  transition: transform .28s cubic-bezier(.16, 1, .3, 1), opacity .2s ease;
-}
-.mini-strip.mini-has-answer .mini-lip svg { opacity: 1; }
-.mini-strip.mini-open .mini-lip svg { transform: rotate(0deg); }
+@keyframes mini-text-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
+.mini-closing .mini-answer { animation: mini-fold .15s ease-in both; pointer-events: none; }
+@keyframes mini-fold { to { opacity: 0; transform: translateY(-10px) scaleY(.96); filter: blur(3px); } }
 
 /* No motion: everything holds still and the answer simply shows. */
 @media (prefers-reduced-motion: reduce) {
-  #miniStrip .mini-shell::before, #miniStrip .mini-orb, #miniStrip .mini-answer, #miniStrip .mini-answer .md,
-  #miniStrip .mini-lip, #miniStrip .mini-lip svg { animation: none !important; transition: none !important; }
+  #miniStrip .mini-orb, #miniStrip .mini-answer, #miniStrip .mini-answer .md, #miniStrip .mini-tuck svg { animation: none !important; transition: none !important; }
   #miniStrip .mini-answer .md { opacity: 1 !important; transform: none !important; filter: none !important; }
 }
-html[data-effects="off"] #miniStrip .mini-shell::before,
 html[data-effects="off"] #miniStrip .mini-orb { animation: none !important; }
 html[data-effects="off"] #miniStrip .mini-answer,
 html[data-effects="off"] #miniStrip .mini-answer .md { animation: none !important; }
 html[data-effects="off"] #miniStrip .mini-answer .md { opacity: 1 !important; transform: none !important; filter: none !important; }
 
-/* Narrow screens: the window helper clamps the sheet to the display; keep every control usable. */
-@media (max-width: 640px) {
-  .mini-bar { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; padding: 0 10px 0 12px; }
-  .mini-orb { width: 24px; height: 24px; }
+/* Narrow screens: keep every control clean and inside the slip. */
+@media (max-width: 560px) {
+  .mini-bar { column-gap: 8px; padding: 0 10px 0 12px; }
   #miniMic { display: none; }
-  .mini-answer { padding: 10px 18px 52px 44px; }
+  .mini-answer { padding: 6px 16px 20px 34px; }
 }
-@media (max-width: 430px) {
-  .mini-bar { gap: 6px; padding: 0 8px 0 10px; }
-  #miniInput { font-size: 14px; }
-  .mini-btn { width: 26px; height: 26px; }
-  .mini-send { width: 32px; height: 30px; }
-  .mini-status { letter-spacing: .06em; font-size: 9px; }
-  .mini-answer { padding: 8px 14px 50px 12px; }
-  .mini-answer .md { font-size: 13.5px; }
-  .mini-answer-eyebrow { margin-bottom: 6px; }
+@media (max-width: 400px) {
+  .mini-bar { column-gap: 6px; padding: 0 8px 0 10px; }
+  #miniInput { font-size: 13.5px; }
+  .mini-btn { width: 24px; height: 24px; }
+  .mini-send { width: 26px; height: 24px; }
+  .mini-status { font-size: 10.5px; }
+  .mini-answer { padding: 6px 12px 18px 12px; }
+  .mini-answer .md { font-size: 13px; }
+  .mini-answer-eyebrow { margin-bottom: 5px; }
 }

@@ -70,7 +70,7 @@ function fakeComputer({ failMini = false } = {}) {
       if ((failMini || state.failMini) && args.mode === 'mini') throw new Error('No ULTRON window found.');
       if (args.mode === 'mini') {
         mini = true;
-        return { ok: true, mini: true, hwnd: 7, bounds: { left: 470, top: 0, width: 880, height: 78 }, original };
+        return { ok: true, mini: true, hwnd: 7, bounds: { left: 620, top: 0, width: 680, height: 56 }, original };
       }
       if (args.mode === 'restore') {
         if (state.failRestore) throw new Error('The ULTRON window has closed.');
@@ -153,17 +153,17 @@ test('/api/mini shrinks the window to the top strip and puts it back where it wa
     const bad = await t.post('/api/mini', { on: 'yes' });
     assert.equal(bad.status, 400);
 
-    const on = await t.post('/api/mini', { on: true, height: 78, dpr: 1.25, chrome: { w: 16, h: 39 } });
+    const on = await t.post('/api/mini', { on: true, height: 56, dpr: 1.25, chrome: { w: 16, h: 39 } });
     assert.equal(on.status, 200);
-    assert.deepEqual(JSON.parse(on.body), { mini: true, applied: true, height: 78, bounds: { left: 470, top: 0, width: 880, height: 78 } });
+    assert.deepEqual(JSON.parse(on.body), { mini: true, applied: true, height: 56, bounds: { left: 620, top: 0, width: 680, height: 56 } });
     const miniCall = fake.calls.find((c) => c.cmd === 'window_frame' && c.args.mode === 'mini');
     assert.ok(miniCall, 'the helper was asked for the strip');
     assert.equal(miniCall.args.title, 'ULTRON');
-    assert.equal(miniCall.args.width, 880);
-    assert.equal(miniCall.args.height, 78);
+    assert.equal(miniCall.args.width, 680);
+    assert.equal(miniCall.args.height, 56);
     assert.equal(miniCall.args.top, 0);
     assert.equal(miniCall.args.scale, 1.25, 'the display scale reaches the helper');
-    assert.equal(miniCall.args.radius, 30, 'the bottom corner radius reaches the helper');
+    assert.equal(miniCall.args.radius, 8, 'the bottom corner radius reaches the helper');
     assert.equal(miniCall.args.chromeW, 16, 'the browser frame width reaches the helper');
     assert.equal(miniCall.args.chromeH, 39, 'the browser frame height reaches the helper');
     assert.equal((await t.get('/api/state')).body.mini, true);
@@ -189,14 +189,14 @@ test('/api/mini resizes the dropped reply sheet without losing the saved layout 
   const fake = fakeComputer();
   const t = await miniServer({ computer: fake.computer });
   try {
-    await t.post('/api/mini', { on: true, height: 78, dpr: 1.5, chrome: { w: 16, h: 39 } });
+    await t.post('/api/mini', { on: true, height: 56, dpr: 1.5, chrome: { w: 16, h: 39 } });
     const grew = await t.post('/api/mini', { on: true, height: 320 });
     const body = JSON.parse(grew.body);
     assert.equal(body.applied, true);
     assert.equal(body.height, 320);
     const calls = fake.calls.filter((c) => c.cmd === 'window_frame' && c.args.mode === 'mini');
     const second = calls.at(-1);
-    assert.equal(second.args.width, 880);
+    assert.equal(second.args.width, 680);
     assert.equal(second.args.height, 320);
     assert.equal(second.args.top, 0);
     assert.equal(second.args.scale, 1.5, 'the stored display scale is reused');
@@ -206,7 +206,7 @@ test('/api/mini resizes the dropped reply sheet without losing the saved layout 
     const saved = JSON.parse(readFileSync(join(t.dir, 'mini-window.json'), 'utf8'));
     assert.deepEqual(saved.original, fake.original, 'the snapshot stays the original, not the strip');
 
-    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 5 })).body).height, 78, 'too small clamps up');
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 5 })).body).height, 56, 'too small clamps up');
     assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 9999 })).body).height, 560, 'too tall clamps down');
 
     // A failed resize keeps the strip state, so the page can still tuck it again.
@@ -216,9 +216,88 @@ test('/api/mini resizes the dropped reply sheet without losing the saved layout 
     assert.equal(bad.mini, true);
     assert.equal((await t.get('/api/state')).body.mini, true);
     fake.state.failMini = false;
-    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 78 })).body).applied, true);
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 56 })).body).applied, true);
     assert.equal(JSON.parse((await t.post('/api/mini', { on: false })).body).applied, true);
     assert.equal((await t.get('/api/state')).body.mini, false);
+  } finally {
+    await t.done();
+    fake.cleanup();
+  }
+});
+
+test('/api/mini asks the page to measure again when the window was maximized', async () => {
+  const fake = fakeComputer();
+  let remeasure = true;
+  const baseCall = fake.computer.helper.call;
+  fake.computer.helper.call = async (cmd, args = {}) => {
+    if (cmd === 'window_frame' && args.mode === 'mini' && remeasure) {
+      remeasure = false;
+      fake.calls.push({ cmd, args });
+      return { ok: true, mini: false, remeasure: true, original: fake.original };
+    }
+    return baseCall(cmd, args);
+  };
+  const t = await miniServer({ computer: fake.computer });
+  try {
+    const first = JSON.parse((await t.post('/api/mini', { on: true, height: 56, dpr: 1, chrome: { w: 16, h: 23 } })).body);
+    assert.equal(first.remeasure, true, 'the page is asked to measure its normal browser frame');
+    assert.equal(first.applied, true);
+    assert.equal((await t.get('/api/state')).body.mini, false, 'the strip is not on yet');
+    assert.equal(existsSync(join(t.dir, 'mini-window.json')), false, 'no snapshot file is written before the strip is really on');
+    const second = JSON.parse((await t.post('/api/mini', { on: true, height: 56, dpr: 1, chrome: { w: 16, h: 39 } })).body);
+    assert.equal(second.remeasure, undefined);
+    assert.equal(second.applied, true);
+    assert.equal((await t.get('/api/state')).body.mini, true);
+    const calls = fake.calls.filter((c) => c.cmd === 'window_frame' && c.args.mode === 'mini');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].args.chromeH, 23, 'the first call carries the maximized frame');
+    assert.equal(calls[1].args.chromeH, 39, 'the second call carries the restored frame');
+    assert.deepEqual(calls[1].args.original, fake.original, 'the second call hands the maximized snapshot back to the helper');
+    const saved = JSON.parse(readFileSync(join(t.dir, 'mini-window.json'), 'utf8'));
+    assert.deepEqual(saved.original, fake.original, 'the snapshot on disk stays the original layout');
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: false })).body).applied, true);
+    assert.equal((await t.get('/api/state')).body.mini, false);
+  } finally {
+    await t.done();
+    fake.cleanup();
+  }
+});
+
+test('/api/mini forgets a half-done remeasure when the second call fails', async () => {
+  const fake = fakeComputer();
+  let step = 0;
+  const baseCall = fake.computer.helper.call;
+  fake.computer.helper.call = async (cmd, args = {}) => {
+    if (cmd === 'window_frame' && args.mode === 'mini') {
+      step += 1;
+      if (step === 1) {
+        fake.calls.push({ cmd, args });
+        return { ok: true, mini: false, remeasure: true, original: fake.original };
+      }
+      if (step === 2) {
+        fake.calls.push({ cmd, args });
+        throw new Error('The ULTRON window did not return to its normal size. Try again.');
+      }
+    }
+    return baseCall(cmd, args);
+  };
+  const t = await miniServer({ computer: fake.computer });
+  try {
+    const first = JSON.parse((await t.post('/api/mini', { on: true, height: 56, dpr: 1, chrome: { w: 16, h: 23 } })).body);
+    assert.equal(first.remeasure, true);
+    const failed = JSON.parse((await t.post('/api/mini', { on: true, height: 56, dpr: 1, chrome: { w: 16, h: 39 } })).body);
+    assert.equal(failed.applied, false);
+    assert.equal(failed.mini, false, 'the strip is not on after the failed second call');
+    assert.equal((await t.get('/api/state')).body.mini, false);
+    assert.equal(existsSync(join(t.dir, 'mini-window.json')), false, 'no snapshot is left behind');
+    // A later plain shrink starts clean: no stale maximized frame, no stale maximized snapshot.
+    const plain = JSON.parse((await t.post('/api/mini', { on: true })).body);
+    assert.equal(plain.applied, true);
+    const calls = fake.calls.filter((c) => c.cmd === 'window_frame' && c.args.mode === 'mini');
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].args.chromeH, 0, 'the maximized frame from the failed attempt is not reused');
+    assert.equal(calls[2].args.original, undefined, 'the abandoned maximized snapshot is not reused');
+    assert.equal((await t.get('/api/state')).body.mini, true);
   } finally {
     await t.done();
     fake.cleanup();

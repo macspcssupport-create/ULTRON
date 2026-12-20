@@ -79,6 +79,8 @@ public static class UltronHands
     const int GWL_STYLE = -16;
     const int GWL_EXSTYLE = -20;
     const int WS_CAPTION = 0x00C00000;
+    const int WS_BORDER = 0x00800000;
+    const int WS_DLGFRAME = 0x00400000;
     const int WS_THICKFRAME = 0x00040000;
     const int WS_MINIMIZEBOX = 0x00020000;
     const int WS_MAXIMIZEBOX = 0x00010000;
@@ -88,6 +90,14 @@ public static class UltronHands
     const int WS_POPUP = unchecked((int)0x80000000);
     const int WS_EX_TOPMOST = 0x00000008;
     const int WS_EX_TOOLWINDOW = 0x00000080;
+    const int WS_EX_WINDOWEDGE = 0x00000100;
+    const int WS_EX_CLIENTEDGE = 0x00000200;
+    const int WS_EX_STATICEDGE = 0x00020000;
+    const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    const int DWMWA_BORDER_COLOR = 34;
+    const int DWMWCP_DEFAULT = 0;
+    const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
+    const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
     const uint SWP_NOSIZE = 0x0001;
     const uint SWP_NOMOVE = 0x0002;
     const uint SWP_NOZORDER = 0x0004;
@@ -693,58 +703,97 @@ public static class UltronHands
         return shape;
     }
 
-    // The pendant drop lip: square where it joins the sheet, rounded on its lower corners.
-    static IntPtr LipRegion(int centerX, int bottom, int width, int height, int radius)
+    // Waits for a maximized or minimized window to settle back to its normal size, so the
+    // browser frame can be measured true (the restore animation is not instant).
+    // False when the window did not settle in time (still maximized/minimized, or gone).
+    static bool WaitSettled(IntPtr h, int maxMs)
     {
-        int left = centerX - width / 2;
-        int top = bottom - height;
-        if (width <= 0 || height <= 0) return CreateRectRgn(0, 0, 0, 0);
-        radius = Math.Max(0, Math.Min(radius, Math.Min(width / 2, height / 2)));
-        if (radius == 0) return CreateRectRgn(left, top, left + width, bottom);
-        IntPtr shape = CreateRoundRectRgn(left, top - 2 * radius, left + width, bottom, 2 * radius, 2 * radius);
-        IntPtr clip = CreateRectRgn(left, top, left + width, bottom);
-        CombineRgn(shape, shape, clip, 1); // RGN_AND
-        DeleteObject(clip);
-        return shape;
+        int lastW = -1, lastH = -1, lastL = 0, lastT = 0, stable = 0;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < maxMs)
+        {
+            if (!IsWindow(h)) return false;
+            Thread.Sleep(35);
+            if (IsIconic(h) || IsZoomed(h)) { stable = 0; continue; }
+            RECT r = Bounds(h);
+            int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+            if (w > 0 && hh > 0 && w == lastW && hh == lastH && r.Left == lastL && r.Top == lastT) stable++;
+            else { stable = 0; lastL = r.Left; lastT = r.Top; lastW = w; lastH = hh; }
+            if (stable >= 3) return true;
+        }
+        return false;
     }
 
-    // Shrinks the ULTRON window into the liquid top strip: a flat-topped sheet fused to the
-    // top of the screen, rounded at the bottom, with a small pendant drop lip at its centre.
+    static string OriginalJson()
+    {
+        StringBuilder b = new StringBuilder();
+        b.Append("{\"left\":").Append(savedRect.Left).Append(",\"top\":").Append(savedRect.Top);
+        b.Append(",\"right\":").Append(savedRect.Right).Append(",\"bottom\":").Append(savedRect.Bottom);
+        b.Append(",\"style\":").Append(savedStyle).Append(",\"exStyle\":").Append(savedExStyle);
+        b.Append(",\"showCmd\":").Append(savedPlacement.showCmd);
+        b.Append(",\"normalLeft\":").Append(savedPlacement.normalPosition.Left);
+        b.Append(",\"normalTop\":").Append(savedPlacement.normalPosition.Top);
+        b.Append(",\"normalRight\":").Append(savedPlacement.normalPosition.Right);
+        b.Append(",\"normalBottom\":").Append(savedPlacement.normalPosition.Bottom);
+        b.Append("}");
+        return b.ToString();
+    }
+
+    // Shrinks the ULTRON window into the quiet top slip: a plain borderless sheet fused to the
+    // top edge, with smooth DWM-rounded bottom corners and no lip or border drawn by the page.
     // width, height and top are page (CSS) pixels; scale converts them to screen pixels.
-    public static string WindowMini(string title, int width, int height, int top, int chromeW, int chromeH, double scale, int radius)
+    // hasOriginal/o*/n* carry the pre-strip snapshot the core kept, so a helper restart between
+    // the restore step and the shrink step still puts the window back as it was.
+    public static string WindowMini(string title, int width, int height, int top, int chromeW, int chromeH, double scale, int radius, bool hasOriginal, int oL, int oT, int oR, int oB, int oStyle, int oEx, int oShow, int nL, int nT, int nR, int nB)
     {
         IntPtr h = FindUltron(title);
         if (h == IntPtr.Zero) throw new Exception("No ULTRON window found.");
         if (!IsWindow(h)) throw new Exception("The ULTRON window has closed.");
         double s = scale > 0 ? Math.Max(0.5, Math.Min(4.0, scale)) : 1.0;
         int screenW = GetSystemMetrics(0), screenH = GetSystemMetrics(1);
-        int cssW = width <= 0 ? Math.Min(880, Math.Max(320, (int)(screenW / s) - 24)) : width;
+        int cssW = width <= 0 ? Math.Min(680, Math.Max(320, (int)(screenW / s) - 24)) : width;
         int pxW = (int)Math.Round(cssW * s);
         pxW = Math.Max((int)Math.Round(200 * s), Math.Min(pxW, screenW));
-        int pxH = (int)Math.Round((height <= 0 ? 78 : height) * s);
+        int pxH = (int)Math.Round((height <= 0 ? 56 : height) * s);
         pxH = Math.Max((int)Math.Round(24 * s), Math.Min(pxH, screenH));
         int pxTop = (int)Math.Round(Math.Max(0, top) * s);
         pxTop = Math.Max(0, Math.Min(pxTop, Math.Max(0, screenH - pxH)));
         int left = Math.Max(0, (screenW - pxW) / 2);
         int cornerR = (int)Math.Round(Math.Max(0, Math.Min(120, radius)) * s);
-        int lipProtrude = Math.Max(2, (int)Math.Round(14 * s));
-        int lipW = (int)Math.Round(176 * s);
-        int lipH = (int)Math.Round(30 * s);
 
         bool same = savedValid && savedHwnd == h && IsWindow(savedHwnd);
         if (!same)
         {
             savedHwnd = h;
-            savedStyle = GetWindowLong(h, GWL_STYLE);
-            savedExStyle = GetWindowLong(h, GWL_EXSTYLE);
-            savedPlacement = Placement(h);
-            savedRect = Bounds(h);
+            if (hasOriginal && oR > oL && oB > oT)
+            {
+                // The core still holds the snapshot from before the window was restored (the
+                // helper may have restarted since): reuse it instead of saving the restored frame.
+                savedStyle = oStyle;
+                savedExStyle = oEx;
+                savedRect = new RECT { Left = oL, Top = oT, Right = oR, Bottom = oB };
+                savedPlacement = new WINDOWPLACEMENT();
+                savedPlacement.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+                savedPlacement.showCmd = oShow;
+                savedPlacement.normalPosition = new RECT { Left = nL, Top = nT, Right = nR, Bottom = nB };
+            }
+            else
+            {
+                savedStyle = GetWindowLong(h, GWL_STYLE);
+                savedExStyle = GetWindowLong(h, GWL_EXSTYLE);
+                savedPlacement = Placement(h);
+                savedRect = Bounds(h);
+            }
             savedValid = true;
         }
         if (IsIconic(h) || IsZoomed(h))
         {
+            // The page measured its browser frame while the window was maximized (or minimized);
+            // that frame is not the same as the restored one. Restore first and let the page
+            // measure again, so the strip can hide the whole title bar at the top edge.
             ShowWindowAsync(h, SW_RESTORE);
-            Thread.Sleep(80);
+            if (!WaitSettled(h, 1500)) throw new Exception("The ULTRON window did not return to its normal size. Try again.");
+            return "{\"ok\":true,\"mini\":false,\"remeasure\":true,\"original\":" + OriginalJson() + "}";
         }
         // What the browser draws around its page (title bar, borders), as measured by the page
         // just before shrinking. Without it a browser app window keeps its own title bar in the strip.
@@ -765,18 +814,32 @@ public static class UltronHands
         {
             titleH = miniTitlePx;
         }
+        else if (wasPopup)
+        {
+            // The helper restarted while the strip was already showing: Edge's app title bar.
+            titleH = (int)Math.Round(30 * s);
+        }
         else
         {
             titleH = (pxW > 0 && ch > 0) ? Math.Max(0, preClientH - Math.Max(0, preOuterH - ch) - 1) : 0;
-            if (!wasPopup && ch > 0)
+            int maxTitle = Math.Max((int)Math.Round(16 * s), Math.Min(ch > 0 ? ch : (int)Math.Round(60 * s), (int)Math.Round(80 * s)));
+            if (titleH <= 0 || titleH > maxTitle)
+            {
+                // Fallback when the page could not measure its browser frame: Edge's app title bar.
+                titleH = ch > 0 ? Math.Max(0, ch - (int)Math.Round(8 * s)) : (int)Math.Round(30 * s);
+                if (titleH > (int)Math.Round(80 * s)) titleH = (int)Math.Round(30 * s);
+            }
+            if (!wasPopup && ch > 0 && titleH > 0)
             {
                 miniTitlePx = titleH;
                 miniTitleScale = s;
             }
         }
         SetWindowRgn(h, IntPtr.Zero, true);
-        int miniStyle = (savedStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE;
+        int miniStyle = (savedStyle & ~(WS_CAPTION | WS_BORDER | WS_DLGFRAME | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE;
+        int miniExStyle = savedExStyle & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
         SetWindowLong(h, GWL_STYLE, miniStyle);
+        SetWindowLong(h, GWL_EXSTYLE, miniExStyle);
         int regionX = 0, regionY = 0, regionW = pxW, regionH = pxH;
         if (cw > 0 || ch > 0)
         {
@@ -861,37 +924,27 @@ public static class UltronHands
             regionW = visibleW;
             regionH = visibleH;
         }
-        // The silhouette: a bottom-rounded sheet fused to the top edge, plus the pendant lip.
-        int shellH = Math.Max(1, regionH - Math.Min(lipProtrude, Math.Max(0, regionH - 1)));
-        IntPtr rgn = BottomRoundRegion(regionX, regionY, regionW, shellH, cornerR);
-        int useLipW = Math.Min(lipW, Math.Max((int)Math.Round(48 * s), regionW - 2 * cornerR - (int)Math.Round(8 * s)));
-        int useLipH = Math.Max(2, Math.Min(lipH, regionH - shellH + (int)Math.Round(16 * s)));
-        if (useLipH > regionH) useLipH = regionH;
-        IntPtr lip = LipRegion(regionX + regionW / 2, regionY + regionH, useLipW, useLipH, Math.Max(1, Math.Min(useLipW / 2, (int)Math.Round(15 * s))));
-        CombineRgn(rgn, rgn, lip, 2); // RGN_OR
-        DeleteObject(lip);
-        if (SetWindowRgn(h, rgn, true) == 0)
+        // The corners: the window is a plain rectangle fused to the top edge (its top 30px sit
+        // above the screen). Windows 11 rounds the two visible bottom corners with the desktop
+        // compositor, which draws a smooth anti-aliased curve. If that is not available (Windows
+        // 10), a clipped region with the same bottom-only radius is the fallback.
+        int roundPref = 2; // DWMWCP_ROUND
+        bool dwmRound = false;
+        try { dwmRound = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, ref roundPref, 4) == 0; } catch (Exception) { }
+        try { int noBorder2 = DWMWA_COLOR_NONE; DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref noBorder2, 4); } catch (Exception) { }
+        if (dwmRound)
         {
-            DeleteObject(rgn);
-            try { int round = 2; DwmSetWindowAttribute(h, 33, ref round, 4); } catch (Exception) { }
+            SetWindowRgn(h, IntPtr.Zero, true);
+        }
+        else
+        {
+            IntPtr rgn = BottomRoundRegion(regionX, regionY, regionW, regionH, cornerR);
+            if (SetWindowRgn(h, rgn, true) == 0) DeleteObject(rgn);
         }
         // Only take focus when entering the strip; a dropped answer that resizes the sheet
         // must not pull focus away from the app the user moved to.
         if (!wasPopup) SetForegroundWindow(h);
-        StringBuilder b = new StringBuilder();
-        b.Append("{\"ok\":true,\"mini\":true,\"hwnd\":").Append(h.ToInt64());
-        b.Append(",\"bounds\":").Append(BoundsJson(miniLeft, miniTop, miniWidth, miniHeight));
-        b.Append(",\"original\":{");
-        b.Append("\"left\":").Append(savedRect.Left).Append(",\"top\":").Append(savedRect.Top);
-        b.Append(",\"right\":").Append(savedRect.Right).Append(",\"bottom\":").Append(savedRect.Bottom);
-        b.Append(",\"style\":").Append(savedStyle).Append(",\"exStyle\":").Append(savedExStyle);
-        b.Append(",\"showCmd\":").Append(savedPlacement.showCmd);
-        b.Append(",\"normalLeft\":").Append(savedPlacement.normalPosition.Left);
-        b.Append(",\"normalTop\":").Append(savedPlacement.normalPosition.Top);
-        b.Append(",\"normalRight\":").Append(savedPlacement.normalPosition.Right);
-        b.Append(",\"normalBottom\":").Append(savedPlacement.normalPosition.Bottom);
-        b.Append("}}");
-        return b.ToString();
+        return "{\"ok\":true,\"mini\":true,\"hwnd\":" + h.ToInt64() + ",\"bounds\":" + BoundsJson(miniLeft, miniTop, miniWidth, miniHeight) + ",\"original\":" + OriginalJson() + "}";
     }
 
     public static string WindowRestore(string title, bool hasOriginal, int left, int top, int right, int bottom, int style, int exStyle, int showCmd, int nl, int nt, int nr, int nb)
@@ -921,6 +974,9 @@ public static class UltronHands
         SetWindowRgn(h, IntPtr.Zero, true);
         SetWindowLong(h, GWL_STYLE, style & ~WS_MAXIMIZE);
         SetWindowLong(h, GWL_EXSTYLE, exStyle);
+        // Restore default Windows 11 DWM border and corner preference.
+        try { int defBorder = DWMWA_COLOR_DEFAULT; DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref defBorder, 4); } catch (Exception) { }
+        try { int defRound = DWMWCP_DEFAULT; DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, ref defRound, 4); } catch (Exception) { }
         SetWindowPos(h, wasTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
         bool placed = false;
         if (nr > nl && nb > nt)
@@ -943,6 +999,8 @@ public static class UltronHands
         SetForegroundWindow(h);
         savedValid = false;
         savedHwnd = IntPtr.Zero;
+        miniTitlePx = -1;
+        miniTitleScale = 0;
         RECT r = Bounds(h);
         return "{\"ok\":true,\"mini\":false,\"restored\":true,\"bounds\":" + BoundsJson(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) + "}";
     }
@@ -1521,7 +1579,25 @@ while ($true) {
           $ch = [int](Get-Arg $a 'chromeH' 0)
           $scale = [double](Get-Arg $a 'scale' 1)
           $radius = [int](Get-Arg $a 'radius' 30)
-          $raw = [UltronHands]::WindowMini($title, $w, $h, $t, $cw, $ch, $scale, $radius)
+          $o = Get-Arg $a 'original' $null
+          $has = $false
+          $oL = 0; $oT = 0; $oR = 0; $oB = 0; $oStyle = 0; $oEx = 0; $oShow = 1
+          $nL = 0; $nT = 0; $nR = 0; $nB = 0
+          if ($null -ne $o) {
+            $has = $true
+            $oL = [int](Get-Arg $o 'left' 0)
+            $oT = [int](Get-Arg $o 'top' 0)
+            $oR = [int](Get-Arg $o 'right' 0)
+            $oB = [int](Get-Arg $o 'bottom' 0)
+            $oStyle = [int](Get-Arg $o 'style' 0)
+            $oEx = [int](Get-Arg $o 'exStyle' 0)
+            $oShow = [int](Get-Arg $o 'showCmd' 1)
+            $nL = [int](Get-Arg $o 'normalLeft' 0)
+            $nT = [int](Get-Arg $o 'normalTop' 0)
+            $nR = [int](Get-Arg $o 'normalRight' 0)
+            $nB = [int](Get-Arg $o 'normalBottom' 0)
+          }
+          $raw = [UltronHands]::WindowMini($title, $w, $h, $t, $cw, $ch, $scale, $radius, $has, $oL, $oT, $oR, $oB, $oStyle, $oEx, $oShow, $nL, $nT, $nR, $nB)
         } elseif ($mode -eq 'restore') {
           $o = Get-Arg $a 'original' $null
           $has = $false

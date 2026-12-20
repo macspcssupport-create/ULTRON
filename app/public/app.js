@@ -83,7 +83,7 @@
   const mini = {
     on: false, pending: false, confirmId: null,
     chrome: null, dpr: 1, answerOpen: false, hasAnswer: false, lastError: '',
-    answerHeight: 78, seq: 0, resizing: false,
+    answerHeight: 56, seq: 0, resizing: false,
   };
 
   // ---------------- API ----------------
@@ -312,11 +312,11 @@
   }
 
   // ---------------- minimize strip ----------------
-  // The strip is a liquid obsidian sheet fused to the top edge of the screen. Requests sent
-  // from it carry watch: 'auto': the core looks at the screen only when the request needs it
-  // and sends {type:'watch', on}. A reply drops down as a readable sheet; the lip arrow folds
-  // it back up and opens it again.
-  const MINI_COMPACT = 78, MINI_ANSWER_MIN = 154, MINI_ANSWER_MAX = 364;
+  // The strip is a quiet obsidian slip fused to the top edge of the screen (56px tall). Requests
+  // sent from it carry watch: 'auto': the core looks at the screen only when the request needs
+  // it and sends {type:'watch', on}. A reply drops down as a readable sheet; the chevron in the
+  // action row folds it back up and opens it again.
+  const MINI_COMPACT = 56, MINI_ANSWER_MIN = 150, MINI_ANSWER_MAX = 360;
   const MINI_IDLE = 'Ready · screen only when needed';
   let miniResizeChain = Promise.resolve();
   const miniWait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -359,16 +359,18 @@
     session.set('ultron.miniChrome', JSON.stringify({ chrome, dpr }));
   }
 
-  function updateMiniLip() {
-    const lip = $('#miniTuck');
-    if (!lip) return;
+  // The tuck chevron in the action row: up puts the reply away, down reopens it, and it is
+  // hidden (CSS) while there is no stored reply. The id stays #miniTuck.
+  function updateMiniTuck() {
+    const tuck = $('#miniTuck');
+    if (!tuck) return;
     const open = mini.answerOpen === true;
     const has = mini.hasAnswer === true;
-    lip.disabled = !has;
-    lip.setAttribute('aria-expanded', String(open));
+    tuck.disabled = !has;
+    tuck.setAttribute('aria-expanded', String(open));
     const label = open ? 'Put answer away' : has ? 'Open answer' : 'No answer to open';
-    lip.title = label;
-    lip.setAttribute('aria-label', label);
+    tuck.title = label;
+    tuck.setAttribute('aria-label', label);
   }
 
   function clearMiniAnswerClasses() {
@@ -421,7 +423,7 @@
     if (answer) answer.scrollTop = 0;
     if (mini.on) {
       rememberMiniChrome();
-      updateMiniLip();
+      updateMiniTuck();
       miniStatus(MINI_IDLE);
       updateMiniComposer();
       setTimeout(() => { try { $('#miniInput')?.focus(); } catch { /* not ready */ } }, 30);
@@ -432,7 +434,7 @@
       session.set('ultron.miniChrome', '');
       const cf = $('#miniConfirm');
       if (cf) cf.hidden = true;
-      updateMiniLip();
+      updateMiniTuck();
     }
   }
 
@@ -457,11 +459,25 @@
     setMiniUi(true);
     miniStatus('Shrinking to the top strip…', 'busy');
     try {
-      // The core needs the browser frame (title bar, borders) and display scale so the sheet's
-      // silhouette lands at the top edge with nothing but page visible.
+      // The core needs the browser frame (title bar, borders) and display scale so the slip
+      // lands at the top edge with nothing but page visible.
       const m = measureMiniChrome();
       saveMiniChrome(m.chrome, m.dpr);
-      const r = await api('/api/mini', { method: 'POST', body: { on: true, height: MINI_COMPACT, chrome: m.chrome, dpr: m.dpr } });
+      let r = await api('/api/mini', { method: 'POST', body: { on: true, height: MINI_COMPACT, chrome: m.chrome, dpr: m.dpr } });
+      if (r && r.remeasure) {
+        // The window was maximized or minimized: its frame there differs from the restored one.
+        // The helper restored it first, so measure the normal browser frame now and call again.
+        await miniWait(90);
+        const m2 = measureMiniChrome();
+        saveMiniChrome(m2.chrome, m2.dpr);
+        r = await api('/api/mini', { method: 'POST', body: { on: true, height: MINI_COMPACT, chrome: m2.chrome, dpr: m2.dpr } });
+      }
+      if (r && r.remeasure) {
+        // The window still was not normal after the restore step; do not pretend the strip is on.
+        setMiniUi(false);
+        toast('Could not shrink the window to the top strip. Try again.');
+        return;
+      }
       if (!r || r.applied === false) {
         setMiniUi(false);
         toast(r?.error || 'Could not shrink the window to the top strip.');
@@ -523,7 +539,7 @@
     mini.hasAnswer = false;
     mini.lastError = '';
     clearMiniAnswerClasses();
-    updateMiniLip();
+    updateMiniTuck();
     if (had) {
       mini.answerHeight = MINI_COMPACT;
       miniResize(MINI_COMPACT).catch((e) => console.warn('mini tuck:', e.message));
@@ -581,7 +597,7 @@
     if (answer) answer.scrollTop = 0;
     if (mini.lastError) miniStatus(`Stopped · ${plainText(mini.lastError).slice(0, 72)}`, 'error');
     else miniStatus('Reply ready · ↑ to tuck', 'done');
-    updateMiniLip();
+    updateMiniTuck();
     updateMiniComposer();
   }
 
@@ -596,7 +612,7 @@
     mini.answerOpen = false;
     strip?.classList.remove('mini-open', 'mini-closing');
     strip?.classList.add('mini-has-answer');
-    updateMiniLip();
+    updateMiniTuck();
     try {
       await miniResize(MINI_COMPACT);
     } catch (e) {
@@ -607,7 +623,7 @@
     mini.resizing = false;
     if (!mini.on || mini.seq !== turn) return;
     miniStatus(mini.lastError ? 'Stopped · ↓ to reopen' : 'Ready · ↓ to reopen', mini.lastError ? 'error' : 'done');
-    updateMiniLip();
+    updateMiniTuck();
     updateMiniComposer();
   }
 
@@ -634,7 +650,7 @@
     clearMiniAnswerClasses();
     strip?.classList.toggle('mini-answer-error', Boolean(err));
     strip?.classList.add('mini-has-answer');
-    updateMiniLip();
+    updateMiniTuck();
     const wantH = miniMeasureAnswerHeight();
     mini.resizing = true;
     try {
@@ -654,7 +670,7 @@
     const answer = $('#miniAnswer');
     if (answer) answer.scrollTop = 0;
     miniStatus(err ? `Stopped · ${plainText(err).slice(0, 70)}` : 'Reply ready · ↑ to tuck', err ? 'error' : 'done');
-    updateMiniLip();
+    updateMiniTuck();
     updateMiniComposer();
   }
 
@@ -2883,7 +2899,7 @@
         else if (state.data.mini !== true && mini.on) setMiniUi(false);
       }
       if (mini.on) syncMiniConfirm(); // a pending OK comes back after a reload in the strip
-      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.9, then 10.9.1 after a self-upgrade
+      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.11, then 10.11.1 after a self-upgrade
       applySettings(); // also renders the status line
       Promise.resolve(bootRun.closed).then(sizeWelcomeBrain); // it reads every chat: after the start-up screen
       renderChatList();
@@ -4682,7 +4698,7 @@
       } catch (e) {
         if (mini.on) miniStatus(e.message || 'Could not resize the top strip.', 'error');
       }
-      updateMiniLip();
+      updateMiniTuck();
     }
     checkAuth();
     startupCheck();

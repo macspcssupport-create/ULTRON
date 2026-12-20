@@ -1,6 +1,6 @@
-// The liquid top strip in a real browser against the demo engine: it shrinks to a rounded
-// obsidian sheet fused to the top, watches the screen only when the request needs it, drops
-// the reply down as a readable sheet, folds it away and reopens it with the lip arrow, shows
+// The top slip in a real browser against the demo engine: it shrinks to a quiet rounded
+// obsidian slip fused to the top, watches the screen only when the request needs it, drops
+// the reply down as a readable sheet, folds it away and reopens it with the tuck chevron, shows
 // Allow/Deny in the strip, and Restore (or Ctrl+M) puts the full window back. The window
 // helper is faked, so no real window is ever resized by this test.
 import { test } from 'node:test';
@@ -17,7 +17,7 @@ const EXE = existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium
 const skip = !EXE && 'no browser here';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9]);
-const WIDTH = 880, COMPACT = 78, EXPAND_MIN = 232, EXPAND_MAX = 442;
+const WIDTH = 680, COMPACT = 56, EXPAND_MIN = 206, EXPAND_MAX = 416;
 
 // Everything the checks need, read in one pass inside the page.
 function readStrip() {
@@ -53,18 +53,18 @@ function readStrip() {
   return {
     allowRight: allow ? allow.right : -1, allowTop: allow ? allow.top : -1, allowBottom: allow ? allow.bottom : -1, denyRight: deny ? deny.right : -1,
     mini: document.documentElement.classList.contains('mini'),
-    strip: rect('#miniStrip'), shell: rect('.mini-shell'), bar: rect('.mini-bar'), orb: rect('.mini-orb'),
-    input: rect('#miniInput'), send: rect('#miniSend'), restore: rect('#miniRestore'), lip: rect('#miniTuck'), answer: rect('#miniAnswer'),
-    cssStrip: css('#miniStrip'), cssShell: css('.mini-shell'), cssAnswer: css('#miniAnswer'), cssPre: css('#miniAnswer pre'),
+    strip: rect('#miniStrip'), bar: rect('.mini-bar'), orb: rect('.mini-orb'),
+    input: rect('#miniInput'), send: rect('#miniSend'), restore: rect('#miniRestore'), tuck: rect('#miniTuck'), answer: rect('#miniAnswer'),
+    cssStrip: css('#miniStrip'), tuckDisplay: getComputedStyle(document.getElementById('miniTuck')).display, cssAnswer: css('#miniAnswer'), cssPre: css('#miniAnswer pre'),
     classes: strip ? strip.className : '',
     status: document.getElementById('miniStatus').textContent,
     focus: document.activeElement?.id,
     sendDisabled: document.getElementById('miniSend').disabled,
-    lipDisabled: document.getElementById('miniTuck').disabled,
-    lipLabel: document.getElementById('miniTuck').getAttribute('aria-label'),
-    lipExpanded: document.getElementById('miniTuck').getAttribute('aria-expanded'),
-    lipArrowOpacity: getComputedStyle(document.querySelector('#miniTuck svg')).opacity,
-    lipArrowTransform: getComputedStyle(document.querySelector('#miniTuck svg')).transform,
+    tuckDisabled: document.getElementById('miniTuck').disabled,
+    tuckLabel: document.getElementById('miniTuck').getAttribute('aria-label'),
+    tuckExpanded: document.getElementById('miniTuck').getAttribute('aria-expanded'),
+    tuckArrowOpacity: getComputedStyle(document.querySelector('#miniTuck svg')).opacity,
+    tuckArrowTransform: getComputedStyle(document.querySelector('#miniTuck svg')).transform,
     answerDisplay: document.querySelector('#miniAnswer') ? getComputedStyle(document.querySelector('#miniAnswer')).display : null,
     answerHtml: document.getElementById('miniAnswerBody').innerHTML,
     answerText: document.getElementById('miniAnswerBody').innerText,
@@ -79,7 +79,7 @@ function readStrip() {
   };
 }
 
-test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply sheet with lip tuck/reopen, and restore', { skip, timeout: 180000 }, async () => {
+test('the top slip: Ink Slip, adaptive screen watch, dropped reply sheet with chevron tuck/reopen, and restore', { skip, timeout: 180000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ultron-mini-window-'));
   const shotDir = mkdtempSync(join(tmpdir(), 'ultron-mini-ui-'));
   const shot = join(shotDir, 'screen.jpg');
@@ -94,7 +94,7 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
         if (cmd !== 'window_frame') return {};
         if (args.mode === 'mini') {
           mini = true;
-          return { ok: true, mini: true, hwnd: 7, bounds: { left: 500, top: 0, width: 880, height: args.height || 78 }, original };
+          return { ok: true, mini: true, hwnd: 7, bounds: { left: 620, top: 0, width: 680, height: args.height || 56 }, original };
         }
         if (args.mode === 'restore') {
           mini = false;
@@ -187,7 +187,7 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.equal(miniCall.args.width, WIDTH);
     assert.equal(miniCall.args.height, COMPACT);
     assert.equal(miniCall.args.top, 0, 'the sheet sticks to the top edge');
-    assert.equal(miniCall.args.radius, 30, 'the bottom corners are 30px');
+    assert.equal(miniCall.args.radius, 8, 'the bottom corners are 8px');
     assert.equal(miniCall.args.scale, enter.dpr);
     assert.equal(miniCall.args.chromeW, enter.chrome.w);
     assert.equal(miniCall.args.chromeH, enter.chrome.h);
@@ -197,35 +197,27 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.equal(idle.oldNodes, 0, 'the old boxy strip nodes are gone');
     assert.deepEqual(idle.borders, [], 'no element in the strip draws a border or white outline');
     assert.equal(idle.strip.width, WIDTH, 'the strip fills the window width');
-    assert.equal(idle.strip.height, COMPACT, 'compact window is 78px tall');
-    assert.equal(Math.round(idle.shell.height), 64, 'the shell is 64px tall, with the 14px lip below it');
-    assert.equal(idle.shell.width, WIDTH);
-    assert.equal(idle.cssShell.radiusTL, '0px', 'no top radius: the sheet is fused to the top');
-    assert.equal(idle.cssShell.radiusTR, '0px');
-    assert.equal(idle.cssShell.radiusBL, '30px', 'rounded bottom corners');
-    assert.equal(idle.cssShell.radiusBR, '30px');
-    assert.equal(idle.cssShell.borderTop, '0px');
-    assert.equal(idle.cssShell.borderBottom, '0px');
-    assert.match(idle.cssShell.bgImage, /radial-gradient/, 'the sheet is painted with obsidian gradients');
-    assert.match(idle.cssShell.bgImage, /linear-gradient/);
-    assert.equal(idle.cssStrip.bg, 'rgb(4, 2, 4)', 'the strip base is obsidian, not white or pure black');
+    assert.equal(idle.strip.height, COMPACT, 'compact window is 56px tall');
+    assert.equal(idle.cssStrip.radiusTL, '0px', 'no top radius: the sheet is fused to the top');
+    assert.equal(idle.cssStrip.radiusTR, '0px');
+    assert.equal(idle.cssStrip.radiusBL, '8px', 'smooth bottom corners match the OS curve');
+    assert.equal(idle.cssStrip.radiusBR, '8px');
+    assert.equal(idle.cssStrip.borderTop, '0px');
+    assert.equal(idle.cssStrip.borderBottom, '0px');
+    assert.match(idle.cssStrip.bgImage, /radial-gradient/, 'the slip is painted with obsidian gradients');
+    assert.match(idle.cssStrip.bgImage, /linear-gradient/);
+    assert.equal(idle.cssStrip.bg, 'rgb(8, 6, 10)', 'the strip base is obsidian, not white or pure black');
     assert.equal(Math.round(idle.bar.top), 0);
-    assert.equal(Math.round(idle.bar.height), 64);
-    assert.equal(Math.round(idle.orb.width), 30);
-    assert.equal(Math.round(idle.orb.height), 30);
-    assert.ok(idle.input.height >= 21 && idle.input.height <= 23, 'the input is a single clean line');
+    assert.equal(Math.round(idle.bar.height), 56);
+    assert.equal(Math.round(idle.orb.width), 14);
+    assert.equal(Math.round(idle.orb.height), 14);
+    assert.ok(idle.input.height >= 19 && idle.input.height <= 22, 'the input is a single clean line');
     assert.ok(idle.input.width > 300, 'the input is usable');
     assert.ok(idle.send.right <= WIDTH && idle.restore.right <= WIDTH, 'the controls stay inside the strip');
-    assert.ok(idle.send.bottom <= 64 && idle.restore.bottom <= 64, 'the controls stay inside the 64px shell');
-    assert.equal(Math.round(idle.lip.width), 176, 'the pendant lip is 176px wide');
-    assert.equal(Math.round(idle.lip.height), 30, 'the lip hit target is 30px tall');
-    assert.equal(Math.round(idle.lip.left), (WIDTH - 176) / 2, 'the lip is centred');
-    assert.equal(Math.round(idle.lip.top), COMPACT - 30, 'the lip overlaps the shell by 16px and protrudes 14px');
-    assert.equal(Math.round(idle.lip.bottom), COMPACT);
-    assert.ok(idle.restore.bottom <= idle.lip.top, 'the lip never covers the bar controls');
-    assert.equal(idle.lipDisabled, true, 'the lip waits for a reply');
-    assert.equal(idle.lipLabel, 'No answer to open');
-    assert.equal(idle.lipArrowOpacity, '0', 'no arrow is shown before there is an answer');
+    assert.ok(idle.send.bottom <= 56 && idle.restore.bottom <= 56, 'the controls stay inside the 56px bar');
+    assert.equal(idle.tuckDisplay, 'none', 'the tuck chevron is hidden until a reply exists');
+    assert.equal(idle.tuckDisabled, true, 'the tuck waits for a reply');
+    assert.equal(idle.tuckLabel, 'No answer to open');
     assert.equal(idle.focus, 'miniInput', 'typing goes straight into the strip input');
     assert.equal(idle.sendDisabled, true, 'Send waits for words');
     assert.equal(idle.status, 'Ready · screen only when needed', 'the idle line never claims constant watching');
@@ -242,8 +234,7 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     const narrow = await page.evaluate(readStrip);
     assert.ok(narrow.input.width > 120, 'the input still has room on a narrow sheet');
     assert.ok(narrow.send.right <= 480 && narrow.restore.right <= 480, 'controls stay inside a narrow sheet');
-    assert.ok(narrow.lip.width >= 150 && narrow.lip.right <= 480, 'the lip stays on screen');
-    assert.equal(Math.round(narrow.lip.left + narrow.lip.width / 2), 240, 'the lip stays centred');
+    assert.equal(narrow.tuckDisplay, 'none', 'no chevron on a narrow slip without a reply');
     await page.setViewportSize({ width: WIDTH, height: COMPACT });
     await settle();
 
@@ -262,14 +253,13 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     const poemH = Math.round(poem.strip.height);
     assert.ok(poemH >= EXPAND_MIN && poemH <= EXPAND_MAX, `the sheet fits its content (${poemH}px)`);
     assert.equal(poem.viewportH, poemH, 'the test window follows the sheet height');
-    assert.equal(Math.round(poem.shell.height), poemH - 14, 'the shell ends 14px above the lip tip');
-    assert.equal(poem.cssShell.radiusBL, '30px');
-    assert.equal(poem.cssShell.radiusBR, '30px');
-    assert.equal(Math.round(poem.bar.height), 64);
+    assert.equal(poem.cssStrip.radiusBL, '8px');
+    assert.equal(poem.cssStrip.radiusBR, '8px');
+    assert.equal(Math.round(poem.bar.height), 56);
     assert.equal(poem.answerDisplay, 'block', 'the answer sheet is dropped open');
-    assert.equal(Math.round(poem.answer.top), 64, 'the reply sits directly under the bar');
-    assert.equal(Math.round(poem.answer.bottom), poemH - 14, 'the reply ends at the shell bottom');
-    assert.equal(Math.round(poem.answer.height), poemH - 78);
+    assert.equal(Math.round(poem.answer.top), 56, 'the reply sits directly under the bar');
+    assert.equal(Math.round(poem.answer.bottom), poemH, 'the reply ends at the slip bottom');
+    assert.equal(Math.round(poem.answer.height), poemH - 56);
     assert.equal(poem.answer.width, WIDTH);
     assert.equal(poem.cssAnswer.overflowY, 'auto', 'long replies scroll inside the sheet');
     assert.match(poem.answerText, /Systems online, sir/);
@@ -278,13 +268,12 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.match(poem.answerHtml, /<li>/, 'lists are rendered');
     assert.equal(poem.cssPre.borderTop, '0px', 'code blocks are borderless');
     assert.deepEqual(poem.borders, [], 'the dropped sheet has no borders or white outlines');
-    assert.equal(poem.lipDisabled, false, 'the lip arrow is enabled when an answer exists');
-    assert.equal(poem.lipLabel, 'Put answer away');
-    assert.equal(poem.lipExpanded, 'true');
-    assert.equal(poem.lipArrowOpacity, '1', 'the tuck arrow is visible');
-    assert.equal(Math.round(poem.lip.bottom), poemH, 'the lip stays at the bottom of the dropped sheet');
-    assert.equal(Math.round(poem.lip.top), poemH - 30);
-    assert.equal(Math.round(poem.lip.left + poem.lip.width / 2), WIDTH / 2, 'the lip stays centred');
+    assert.equal(poem.tuckDisabled, false, 'the tuck chevron is enabled when an answer exists');
+    assert.equal(poem.tuckLabel, 'Put answer away');
+    assert.equal(poem.tuckExpanded, 'true');
+    assert.equal(poem.tuckDisplay, 'flex', 'the tuck chevron appears in the action row');
+    assert.equal(poem.tuckArrowOpacity, '1', 'the tuck arrow is visible');
+    assert.ok(poem.tuck.right <= WIDTH && poem.tuck.top >= 0 && poem.tuck.bottom <= 56, 'the tuck chevron sits inside the bar');
     assert.match(poem.status, /Reply ready · ↑ to tuck/i);
     assert.ok(/mini-open/.test(poem.classes) && /mini-has-answer/.test(poem.classes));
     assert.ok(!/mini-busy/.test(poem.classes));
@@ -296,29 +285,28 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.equal(grow.dpr, enter.dpr, 'the replay resize carries the stored display scale');
     assert.deepEqual(errors, []);
 
-    // 3. The arrow on the lip puts the answer away: folds, shrinks to 78px, keeps the reply for reopen.
+    // 3. The tuck chevron puts the answer away: folds, shrinks to 56px, keeps the reply for reopen.
     await page.click('#miniTuck');
     await page.waitForFunction(() => {
       const st = document.getElementById('miniStrip');
       return !st.classList.contains('mini-open') && st.classList.contains('mini-has-answer') && /↓ to reopen/i.test(document.getElementById('miniStatus').textContent);
     }, null, { timeout: 10000 });
     await settle();
+    await page.waitForTimeout(320);
     const tucked = await page.evaluate(readStrip);
     assert.equal(Math.round(tucked.strip.height), COMPACT, 'the sheet folds back to the compact bar');
     assert.equal(tucked.viewportH, COMPACT);
-    assert.equal(Math.round(tucked.shell.height), 64);
     assert.equal(tucked.answerDisplay, 'none', 'the answer sheet is hidden');
-    assert.equal(miniPosts().at(-1).height, COMPACT, 'the core was asked to tuck to 78px');
+    assert.equal(miniPosts().at(-1).height, COMPACT, 'the core was asked to tuck to 56px');
     assert.equal(await page.evaluate(() => document.getElementById('miniAnswerBody').textContent.includes('Systems online, sir')), true, 'the answer is kept for reopening');
-    assert.equal(tucked.lipDisabled, false, 'the lip can reopen the answer');
-    assert.equal(tucked.lipLabel, 'Open answer');
-    assert.equal(tucked.lipExpanded, 'false');
-    assert.equal(tucked.lipArrowOpacity, '1', 'the reopen arrow stays visible');
-    assert.notEqual(tucked.lipArrowTransform, 'none', 'the tucked arrow points the other way');
+    assert.equal(tucked.tuckDisabled, false, 'the chevron can reopen the answer');
+    assert.equal(tucked.tuckLabel, 'Open answer');
+    assert.equal(tucked.tuckExpanded, 'false');
+    assert.equal(tucked.tuckDisplay, 'flex', 'the tuck chevron stays visible while the reply is stored');
+    assert.equal(tucked.tuckArrowOpacity, '1', 'the reopen arrow stays visible');
+    assert.notEqual(tucked.tuckArrowTransform, poem.tuckArrowTransform, 'the tucked arrow points the other way');
     assert.match(tucked.status, /Ready · ↓ to reopen/i);
     assert.equal(chats().length, 1, 'tucking does not resend the request');
-    assert.equal(Math.round(tucked.lip.bottom), COMPACT);
-    assert.equal(Math.round(tucked.lip.left + tucked.lip.width / 2), WIDTH / 2);
     assert.deepEqual(tucked.borders, []);
 
     // 4. The arrow reopens the stored answer without sending anything again.
@@ -332,8 +320,8 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.equal(reopened.viewportH, reopenedH);
     assert.equal(reopened.answerDisplay, 'block');
     assert.match(reopened.answerText, /Systems online, sir/);
-    assert.equal(reopened.lipLabel, 'Put answer away');
-    assert.equal(reopened.lipExpanded, 'true');
+    assert.equal(reopened.tuckLabel, 'Put answer away');
+    assert.equal(reopened.tuckExpanded, 'true');
     assert.match(reopened.status, /Reply ready · ↑ to tuck/i);
     assert.equal(chats().length, 1, 'reopening does not resend the request');
     assert.equal(miniPosts().at(-1).height, reopenedH);
@@ -358,7 +346,7 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     await settle();
     const again = await page.evaluate(readStrip);
     assert.equal(Math.round(again.strip.height), COMPACT);
-    assert.equal(again.lipDisabled, true, 'the old answer is cleared on a fresh strip');
+    assert.equal(again.tuckDisabled, true, 'the old answer is cleared on a fresh strip');
     assert.equal(again.answerDisplay, 'none');
     assert.ok(!/mini-open|mini-has-answer/.test(again.classes));
     assert.equal(again.answerText.trim(), '');
@@ -380,7 +368,7 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.ok(screenH >= EXPAND_MIN && screenH <= EXPAND_MAX);
     assert.equal(looked.viewportH, screenH);
     assert.match(looked.answerText, /Systems online, sir/);
-    assert.equal(looked.lipExpanded, 'true');
+    assert.equal(looked.tuckExpanded, 'true');
     assert.match(looked.status, /Reply ready · ↑ to tuck/i);
     assert.deepEqual(errors, []);
 
@@ -399,7 +387,7 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.match(duringConfirm.status, /Needs your OK/i);
     assert.equal(duringConfirm.viewportW, WIDTH);
     assert.ok(duringConfirm.allowRight <= WIDTH && duringConfirm.denyRight <= WIDTH, 'Allow and Deny fit inside the strip');
-    assert.ok(duringConfirm.allowTop >= 0 && duringConfirm.allowBottom <= 64, 'Allow and Deny sit on the status line');
+    assert.ok(duringConfirm.allowTop >= 0 && duringConfirm.allowBottom <= 56, 'Allow and Deny sit on the status line');
     assert.deepEqual(duringConfirm.borders, []);
 
     await page.click('#miniRestore');
@@ -431,8 +419,8 @@ test('the liquid top strip: Obsidian Drop, adaptive screen watch, dropped reply 
     assert.equal(done.viewportH, doneH);
     assert.match(done.answerText, /Drive D was formatted as NTFS/);
     assert.equal(done.confirmHidden, true);
-    assert.equal(done.lipExpanded, 'true');
-    assert.equal(done.lipLabel, 'Put answer away');
+    assert.equal(done.tuckExpanded, 'true');
+    assert.equal(done.tuckLabel, 'Put answer away');
     assert.match(done.status, /Reply ready · ↑ to tuck/i);
     assert.deepEqual(done.borders, []);
     assert.equal(shots().length, 1, 'nothing else looked at the screen');

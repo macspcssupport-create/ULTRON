@@ -42,12 +42,12 @@ import { enginePath, engineEnv } from './engine.js';
 import { validateAttachments } from './attachments.js';
 import { shouldWatchScreen } from './screenwatch.js';
 
-// Liquid top strip geometry, in CSS pixels. The window helper scales these by the display scale.
-const MINI_WIDTH = 880;
-const MINI_MIN_HEIGHT = 78;
+// Top slip geometry, in CSS pixels. The window helper scales these by the display scale.
+const MINI_WIDTH = 680;
+const MINI_MIN_HEIGHT = 56;
 const MINI_MAX_HEIGHT = 560;
 const MINI_TOP = 0;
-const MINI_RADIUS = 30;
+const MINI_RADIUS = 8;
 import { buildMindGraph, contextMap, openDot } from './mind.js';
 import { isLongChat, carryNote } from './fresh.js';
 import { DigestStore, Digester, makeDigest, claudeAllowed, claudeSummarize, DIGEST_PROMPT } from './digests.js';
@@ -254,6 +254,12 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   // sheet down only sends a new height, so the strip keeps these for every resize.
   let miniChrome = null;
   let miniDpr = 1;
+  // When the window was maximized or minimized, the first shrink restores it and asks the page
+  // to measure again. The pre-strip snapshot waits here (not on disk until the strip is really
+  // on) and only for a few seconds, so an abandoned attempt cannot move a later window.
+  let miniPending = null;
+  const MINI_PENDING_MS = 8000;
+  const pendingOriginal = () => (miniPending && Date.now() - miniPending.at < MINI_PENDING_MS ? miniPending.original : null);
   let miniQueue = Promise.resolve();
 
   // Puts the window into the strip (mini: true) or back where it was (mini: false).
@@ -278,7 +284,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
         if (Number.isFinite(rawDpr) && rawDpr > 0) miniDpr = Math.max(0.5, Math.min(4, rawDpr));
         const rawHeight = Number(opts && typeof opts === 'object' ? opts.height : NaN);
         const height = Number.isFinite(rawHeight) ? Math.max(MINI_MIN_HEIGHT, Math.min(MINI_MAX_HEIGHT, Math.round(rawHeight))) : MINI_MIN_HEIGHT;
-        const original = saved?.original ?? null; // keeps the pre-strip snapshot across resizes
+        const original = saved?.original ?? pendingOriginal() ?? null; // keeps the pre-strip snapshot across resizes and the remeasure step
         const cw = miniChrome ? miniChrome.w : 0;
         const ch = miniChrome ? miniChrome.h : 0;
         const r = await computer.helper.call('window_frame', {
@@ -286,17 +292,35 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
           chromeW: cw, chromeH: ch, scale: miniDpr, radius: MINI_RADIUS,
           ...(original ? { original } : {}),
         });
+        if (r && r.remeasure) {
+          // The window was maximized or minimized: its browser frame there is not the restored
+          // one. The helper restored it so the page can measure again and call back with the
+          // right numbers; the snapshot of the original layout waits in memory for that call.
+          miniPending = { original: r.original ?? original ?? null, at: Date.now() };
+          return { mini: miniOn, applied: true, remeasure: true, height, bounds: null };
+        }
         miniOn = true;
-        writeMiniFile({ original: r?.original ?? original, at: Date.now() });
+        miniPending = null;
+        writeMiniFile({ original: original ?? r?.original ?? null, at: Date.now() });
         return { mini: true, applied: true, height, bounds: r?.bounds || null };
       } catch (e) {
         log(`mini strip on: ${e.message}`);
+        // A first shrink that fails (for example, the second call after restoring a maximized
+        // window) must not leave a snapshot or a stale maximized browser frame behind.
+        if (!miniOn) {
+          miniPending = null;
+          miniChrome = null;
+          miniDpr = 1;
+          clearMiniFile();
+        }
         return { mini: miniOn, applied: false, error: e.message };
       }
     }
     try {
-      const r = await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(saved?.original ? { original: saved.original } : {}) });
+      const original = saved?.original ?? pendingOriginal() ?? null;
+      const r = await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(original ? { original } : {}) });
       miniOn = false;
+      miniPending = null;
       miniChrome = null;
       miniDpr = 1;
       clearMiniFile();
