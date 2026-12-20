@@ -40,6 +40,14 @@ import { typicalCosts, costGuideState } from './costs.js';
 import { ProjectStore } from './projects.js';
 import { enginePath, engineEnv } from './engine.js';
 import { validateAttachments } from './attachments.js';
+import { shouldWatchScreen } from './screenwatch.js';
+
+// Liquid top strip geometry, in CSS pixels. The window helper scales these by the display scale.
+const MINI_WIDTH = 880;
+const MINI_MIN_HEIGHT = 78;
+const MINI_MAX_HEIGHT = 560;
+const MINI_TOP = 0;
+const MINI_RADIUS = 30;
 import { buildMindGraph, contextMap, openDot } from './mind.js';
 import { isLongChat, carryNote } from './fresh.js';
 import { DigestStore, Digester, makeDigest, claudeAllowed, claudeSummarize, DIGEST_PROMPT } from './digests.js';
@@ -242,27 +250,55 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       rmSync(miniFile, { force: true });
     } catch { /* already gone */ }
   };
+  // The last browser chrome and display scale reported by the strip. A reply that drops the
+  // sheet down only sends a new height, so the strip keeps these for every resize.
+  let miniChrome = null;
+  let miniDpr = 1;
+  let miniQueue = Promise.resolve();
+
   // Puts the window into the strip (mini: true) or back where it was (mini: false).
-  async function applyMini(on, chrome = null) {
-    if (!computer?.helper?.call) return { mini: on, applied: false, error: 'Shrinking to the top strip works on Windows only.' };
+  // Calls run one at a time, so a quick expand and tuck never race each other.
+  function applyMini(on, opts = null) {
+    const run = miniQueue.then(() => applyMiniNow(on, opts));
+    miniQueue = run.then(() => {}, () => {});
+    return run;
+  }
+
+  async function applyMiniNow(on, opts = null) {
+    if (!computer?.helper?.call) return { mini: miniOn, applied: false, error: 'Shrinking to the top strip works on Windows only.' };
+    const saved = readMiniFile();
     if (on) {
       try {
         // chrome = what the browser draws around the page (title bar, borders), in screen pixels.
-        const cw = Number.isFinite(chrome?.w) ? Math.max(0, Math.min(240, Math.round(chrome.w))) : 0;
-        const ch = Number.isFinite(chrome?.h) ? Math.max(0, Math.min(240, Math.round(chrome.h))) : 0;
-        const r = await computer.helper.call('window_frame', { mode: 'mini', title: 'ULTRON', width: 960, height: 64, top: 6, ...(cw || ch ? { chromeW: cw, chromeH: ch } : {}) });
+        const rawChrome = opts && typeof opts === 'object' ? opts.chrome : null;
+        if (rawChrome && typeof rawChrome === 'object' && Number.isFinite(Number(rawChrome.w)) && Number.isFinite(Number(rawChrome.h))) {
+          miniChrome = { w: Math.max(0, Math.min(240, Math.round(Number(rawChrome.w)))), h: Math.max(0, Math.min(240, Math.round(Number(rawChrome.h)))) };
+        }
+        const rawDpr = Number(opts && typeof opts === 'object' ? opts.dpr : NaN);
+        if (Number.isFinite(rawDpr) && rawDpr > 0) miniDpr = Math.max(0.5, Math.min(4, rawDpr));
+        const rawHeight = Number(opts && typeof opts === 'object' ? opts.height : NaN);
+        const height = Number.isFinite(rawHeight) ? Math.max(MINI_MIN_HEIGHT, Math.min(MINI_MAX_HEIGHT, Math.round(rawHeight))) : MINI_MIN_HEIGHT;
+        const original = saved?.original ?? null; // keeps the pre-strip snapshot across resizes
+        const cw = miniChrome ? miniChrome.w : 0;
+        const ch = miniChrome ? miniChrome.h : 0;
+        const r = await computer.helper.call('window_frame', {
+          mode: 'mini', title: 'ULTRON', width: MINI_WIDTH, height, top: MINI_TOP,
+          chromeW: cw, chromeH: ch, scale: miniDpr, radius: MINI_RADIUS,
+          ...(original ? { original } : {}),
+        });
         miniOn = true;
-        writeMiniFile({ original: r?.original ?? null, at: Date.now() });
-        return { mini: true, applied: true, bounds: r?.bounds || null };
+        writeMiniFile({ original: r?.original ?? original, at: Date.now() });
+        return { mini: true, applied: true, height, bounds: r?.bounds || null };
       } catch (e) {
         log(`mini strip on: ${e.message}`);
-        return { mini: false, applied: false, error: e.message };
+        return { mini: miniOn, applied: false, error: e.message };
       }
     }
-    const saved = readMiniFile();
     try {
       const r = await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(saved?.original ? { original: saved.original } : {}) });
       miniOn = false;
+      miniChrome = null;
+      miniDpr = 1;
       clearMiniFile();
       return { mini: false, applied: true, restored: r?.restored !== false, bounds: r?.bounds || null };
     } catch (e) {
@@ -812,7 +848,10 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     }
     if (!text.trim() && !attachments.length) throw new HttpError(400, 'Say something, sir.');
     const brain = chooseBrain({ settings: settings.get(), text, attachments, spentTodayUsd: spentToday(), force });
-    const watch = body.watch === true; // sent from the minimize strip: look at the screen for this request
+    // The minimize strip sends watch: 'auto'. Only requests that need the screen or the real
+    // mouse and keyboard get a fresh look; watch: true always does.
+    const autoWatch = body.watch === 'auto';
+    const watch = body.watch === true || (autoWatch && shouldWatchScreen(text));
     if (brain.kind === 'local' && attachments.length) throw new HttpError(400, "The local brain can't read attachments. Switch the Brain to Claude to send files or images.");
     const budgetLeftUsd = brain.kind === 'local' ? 0 : budgetLeft(); // the local brain is free
     if (attachments.length) validateAttachments(attachments); // bad files fail cleanly before a chat exists
@@ -833,6 +872,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(ev)}\n`);
     };
     emit({ type: 'chat', chatId: chat.id, title: chat.title });
+    if (body.watch === true || autoWatch) emit({ type: 'watch', on: watch });
     const s = settings.get();
     active.set(chat.id, {});
     broadcast({ type: 'mind', chatId: chat.id, touch: [`c:${chat.id}`] });
@@ -1105,10 +1145,14 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       return json(res, 200, { hackMode: hackOn() });
     }
     if (m === 'POST' && p === '/api/mini') {
-      const { on, chrome } = await readBody(req);
+      const { on, chrome, height, dpr } = await readBody(req);
       if (typeof on !== 'boolean') throw new HttpError(400, 'Say on: true or on: false.');
-      const box = chrome && typeof chrome === 'object' ? { w: Number(chrome.w), h: Number(chrome.h) } : null;
-      return json(res, 200, await applyMini(on, box));
+      const box = chrome && typeof chrome === 'object' && Number.isFinite(Number(chrome.w)) && Number.isFinite(Number(chrome.h))
+        ? { w: Number(chrome.w), h: Number(chrome.h) }
+        : null;
+      const h = Number(height);
+      const d = Number(dpr);
+      return json(res, 200, await applyMini(on, { chrome: box, height: Number.isFinite(h) ? h : undefined, dpr: Number.isFinite(d) ? d : undefined }));
     }
     if (m === 'POST' && p === '/api/chats/fresh') {
       const { chatId } = await readBody(req);

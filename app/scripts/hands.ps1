@@ -179,6 +179,12 @@ public static class UltronHands
     static extern bool IsZoomed(IntPtr h);
     [DllImport("gdi32.dll")]
     static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+    [DllImport("gdi32.dll")]
+    static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")]
+    static extern int CombineRgn(IntPtr dest, IntPtr src1, IntPtr src2, int mode);
+    [DllImport("gdi32.dll")]
+    static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32.dll")]
     static extern int SetWindowRgn(IntPtr h, IntPtr region, bool redraw);
 
@@ -620,6 +626,8 @@ public static class UltronHands
     static WINDOWPLACEMENT savedPlacement;
     static bool savedValid = false;
     static int miniLeft, miniTop, miniWidth, miniHeight;
+    static int miniTitlePx = -1;
+    static double miniTitleScale = 0;
 
     static int FindScore(IntPtr h, string want)
     {
@@ -671,18 +679,57 @@ public static class UltronHands
         return "{\"left\":" + left + ",\"top\":" + top + ",\"width\":" + width + ",\"height\":" + height + "}";
     }
 
-    public static string WindowMini(string title, int width, int height, int top, int chromeW, int chromeH)
+    // A rectangle with a flat top and rounded bottom corners only. The rounded rectangle is
+    // drawn with its top corners above the top edge, then cut back to the window rectangle.
+    static IntPtr BottomRoundRegion(int left, int top, int width, int height, int radius)
+    {
+        if (width <= 0 || height <= 0) return CreateRectRgn(0, 0, 0, 0);
+        radius = Math.Max(0, Math.Min(radius, Math.Min(width / 2, height)));
+        if (radius == 0) return CreateRectRgn(left, top, left + width, top + height);
+        IntPtr shape = CreateRoundRectRgn(left, top - 2 * radius, left + width, top + height, 2 * radius, 2 * radius);
+        IntPtr clip = CreateRectRgn(left, top, left + width, top + height);
+        CombineRgn(shape, shape, clip, 1); // RGN_AND
+        DeleteObject(clip);
+        return shape;
+    }
+
+    // The pendant drop lip: square where it joins the sheet, rounded on its lower corners.
+    static IntPtr LipRegion(int centerX, int bottom, int width, int height, int radius)
+    {
+        int left = centerX - width / 2;
+        int top = bottom - height;
+        if (width <= 0 || height <= 0) return CreateRectRgn(0, 0, 0, 0);
+        radius = Math.Max(0, Math.Min(radius, Math.Min(width / 2, height / 2)));
+        if (radius == 0) return CreateRectRgn(left, top, left + width, bottom);
+        IntPtr shape = CreateRoundRectRgn(left, top - 2 * radius, left + width, bottom, 2 * radius, 2 * radius);
+        IntPtr clip = CreateRectRgn(left, top, left + width, bottom);
+        CombineRgn(shape, shape, clip, 1); // RGN_AND
+        DeleteObject(clip);
+        return shape;
+    }
+
+    // Shrinks the ULTRON window into the liquid top strip: a flat-topped sheet fused to the
+    // top of the screen, rounded at the bottom, with a small pendant drop lip at its centre.
+    // width, height and top are page (CSS) pixels; scale converts them to screen pixels.
+    public static string WindowMini(string title, int width, int height, int top, int chromeW, int chromeH, double scale, int radius)
     {
         IntPtr h = FindUltron(title);
         if (h == IntPtr.Zero) throw new Exception("No ULTRON window found.");
         if (!IsWindow(h)) throw new Exception("The ULTRON window has closed.");
+        double s = scale > 0 ? Math.Max(0.5, Math.Min(4.0, scale)) : 1.0;
         int screenW = GetSystemMetrics(0), screenH = GetSystemMetrics(1);
-        if (width <= 0) width = Math.Min(960, Math.Max(320, screenW - 24));
-        width = Math.Max(200, Math.Min(width, screenW));
-        if (height <= 0) height = 64;
-        height = Math.Max(24, Math.Min(height, screenH));
-        top = Math.Max(0, Math.Min(top, Math.Max(0, screenH - height)));
-        int left = Math.Max(0, (screenW - width) / 2);
+        int cssW = width <= 0 ? Math.Min(880, Math.Max(320, (int)(screenW / s) - 24)) : width;
+        int pxW = (int)Math.Round(cssW * s);
+        pxW = Math.Max((int)Math.Round(200 * s), Math.Min(pxW, screenW));
+        int pxH = (int)Math.Round((height <= 0 ? 78 : height) * s);
+        pxH = Math.Max((int)Math.Round(24 * s), Math.Min(pxH, screenH));
+        int pxTop = (int)Math.Round(Math.Max(0, top) * s);
+        pxTop = Math.Max(0, Math.Min(pxTop, Math.Max(0, screenH - pxH)));
+        int left = Math.Max(0, (screenW - pxW) / 2);
+        int cornerR = (int)Math.Round(Math.Max(0, Math.Min(120, radius)) * s);
+        int lipProtrude = Math.Max(2, (int)Math.Round(14 * s));
+        int lipW = (int)Math.Round(176 * s);
+        int lipH = (int)Math.Round(30 * s);
 
         bool same = savedValid && savedHwnd == h && IsWindow(savedHwnd);
         if (!same)
@@ -708,11 +755,29 @@ public static class UltronHands
         GetClientRect(h, out preClient);
         int preClientW = preClient.Right - preClient.Left;
         int preClientH = preClient.Bottom - preClient.Top;
+        int preOuterH = preOuter.Bottom - preOuter.Top;
+        // Edge draws its own title bar inside the top of the window. Measure it before the
+        // style change so the page can start at the top edge and the title bar stays hidden.
+        // WS_POPUP drops the 1px top border of the normal frame.
+        bool wasPopup = (GetWindowLong(h, GWL_STYLE) & WS_POPUP) != 0;
+        int titleH;
+        if (wasPopup && miniTitlePx >= 0 && Math.Abs(miniTitleScale - s) < 0.01)
+        {
+            titleH = miniTitlePx;
+        }
+        else
+        {
+            titleH = (pxW > 0 && ch > 0) ? Math.Max(0, preClientH - Math.Max(0, preOuterH - ch) - 1) : 0;
+            if (!wasPopup && ch > 0)
+            {
+                miniTitlePx = titleH;
+                miniTitleScale = s;
+            }
+        }
         SetWindowRgn(h, IntPtr.Zero, true);
         int miniStyle = (savedStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE)) | WS_POPUP | WS_VISIBLE;
         SetWindowLong(h, GWL_STYLE, miniStyle);
-        int regionX = 0, regionY = 0, regionW = width, regionH = height;
-        bool clipped = false;
+        int regionX = 0, regionY = 0, regionW = pxW, regionH = pxH;
         if (cw > 0 || ch > 0)
         {
             // A browser app window draws its title bar inside the window, so the page cannot fill
@@ -723,10 +788,10 @@ public static class UltronHands
             int bottomBefore = Math.Max(0, ((preOuter.Bottom - preOuter.Top) - preClientH));
             int barH = Math.Max(0, ch - bottomBefore);
             int side = cw >= 2 * sideBefore ? sideBefore : Math.Max(0, cw / 2);
-            int outerW = width + Math.Max(cw, 2 * side);
-            int outerH = height + Math.Max(ch, barH + bottomBefore);
+            int outerW = pxW + Math.Max(cw, 2 * side);
+            int outerH = pxH + Math.Max(ch, barH + bottomBefore);
             int outerLeft = left - side;
-            int outerTop = top - barH;
+            int outerTop = pxTop - barH;
             SetWindowPos(h, HWND_TOPMOST, outerLeft, outerTop, outerW, outerH, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
             RECT o;
             GetWindowRect(h, out o);
@@ -736,49 +801,83 @@ public static class UltronHands
             cOrg.X = 0; cOrg.Y = 0;
             ClientToScreen(h, ref cOrg);
             int clientW = c.Right - c.Left;
-            int pageX = cOrg.X + Math.Max(0, (clientW - width) / 2);
-            int pageY = cOrg.Y + barH;
+            int clientH = c.Bottom - c.Top;
+            int sideL = Math.Max(0, cOrg.X - o.Left);
+            int sideR = Math.Max(0, o.Right - (cOrg.X + clientW));
+            int topRel = Math.Max(0, cOrg.Y - o.Top);
+            int bottomGap = Math.Max(0, o.Bottom - (cOrg.Y + clientH));
+            int wantClientH = pxH + titleH;
+            if (clientW != pxW || clientH != wantClientH)
+            {
+                // WS_POPUP has slightly smaller hidden borders than the normal frame. Fit the
+                // outer window so the page area (client minus the browser's top title bar) is
+                // exactly pxW x pxH, and lift the window by the title bar so the page starts
+                // at the top edge of the screen with no browser title bar on view.
+                SetWindowPos(h, HWND_TOPMOST, left - sideL, pxTop - topRel - titleH, pxW + sideL + sideR, wantClientH + topRel + bottomGap, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                GetWindowRect(h, out o);
+                GetClientRect(h, out c);
+                cOrg.X = 0; cOrg.Y = 0;
+                ClientToScreen(h, ref cOrg);
+                clientW = c.Right - c.Left;
+                clientH = c.Bottom - c.Top;
+                sideL = Math.Max(0, cOrg.X - o.Left);
+                sideR = Math.Max(0, o.Right - (cOrg.X + clientW));
+                topRel = Math.Max(0, cOrg.Y - o.Top);
+                bottomGap = Math.Max(0, o.Bottom - (cOrg.Y + clientH));
+                if (clientW != pxW || clientH != wantClientH)
+                {
+                    SetWindowPos(h, HWND_TOPMOST, left - sideL, pxTop - topRel - titleH, pxW + sideL + sideR, wantClientH + topRel + bottomGap, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                    GetWindowRect(h, out o);
+                    GetClientRect(h, out c);
+                    cOrg.X = 0; cOrg.Y = 0;
+                    ClientToScreen(h, ref cOrg);
+                }
+            }
+            int pageX = cOrg.X;
+            int pageY = cOrg.Y + titleH;
             if (pageX < o.Left) pageX = o.Left;
             if (pageY < o.Top) pageY = o.Top;
-            if (pageX + width > o.Right) pageX = Math.Max(o.Left, o.Right - width);
-            if (pageY + height > o.Bottom) pageY = Math.Max(o.Top, o.Bottom - height);
+            if (pageX + pxW > o.Right) pageX = Math.Max(o.Left, o.Right - pxW);
+            if (pageY + pxH > o.Bottom) pageY = Math.Max(o.Top, o.Bottom - pxH);
             regionX = pageX - o.Left;
             regionY = pageY - o.Top;
-            regionW = width;
-            regionH = height;
-            miniLeft = pageX; miniTop = pageY; miniWidth = width; miniHeight = height;
-            clipped = true;
+            regionW = pxW;
+            regionH = pxH;
+            miniLeft = pageX; miniTop = pageY; miniWidth = pxW; miniHeight = pxH;
         }
         else
         {
-            SetWindowPos(h, HWND_TOPMOST, left, top, width, height, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            SetWindowPos(h, HWND_TOPMOST, left, pxTop, pxW, pxH, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
             RECT actual = Bounds(h);
             int actualW = actual.Right - actual.Left;
             int actualH = actual.Bottom - actual.Top;
-            int visibleW = Math.Min(width, actualW);
-            int visibleH = Math.Min(height, actualH);
-            if (visibleW < 40 || visibleH < 16) { visibleW = width; visibleH = height; }
-            if (actual.Left != left || actual.Top != top) SetWindowPos(h, HWND_TOPMOST, left, top, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
-            miniLeft = left; miniTop = top; miniWidth = visibleW; miniHeight = visibleH;
-            if (actualW > visibleW || actualH > visibleH)
-            {
-                regionW = visibleW;
-                regionH = visibleH;
-                clipped = true;
-            }
+            int visibleW = Math.Min(pxW, actualW);
+            int visibleH = Math.Min(pxH, actualH);
+            if (visibleW < 40 || visibleH < 16) { visibleW = pxW; visibleH = pxH; }
+            if (actual.Left != left || actual.Top != pxTop) SetWindowPos(h, HWND_TOPMOST, left, pxTop, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+            miniLeft = left; miniTop = pxTop; miniWidth = visibleW; miniHeight = visibleH;
+            regionX = 0;
+            regionY = 0;
+            regionW = visibleW;
+            regionH = visibleH;
         }
-        if (clipped)
+        // The silhouette: a bottom-rounded sheet fused to the top edge, plus the pendant lip.
+        int shellH = Math.Max(1, regionH - Math.Min(lipProtrude, Math.Max(0, regionH - 1)));
+        IntPtr rgn = BottomRoundRegion(regionX, regionY, regionW, shellH, cornerR);
+        int useLipW = Math.Min(lipW, Math.Max((int)Math.Round(48 * s), regionW - 2 * cornerR - (int)Math.Round(8 * s)));
+        int useLipH = Math.Max(2, Math.Min(lipH, regionH - shellH + (int)Math.Round(16 * s)));
+        if (useLipH > regionH) useLipH = regionH;
+        IntPtr lip = LipRegion(regionX + regionW / 2, regionY + regionH, useLipW, useLipH, Math.Max(1, Math.Min(useLipW / 2, (int)Math.Round(15 * s))));
+        CombineRgn(rgn, rgn, lip, 2); // RGN_OR
+        DeleteObject(lip);
+        if (SetWindowRgn(h, rgn, true) == 0)
         {
-            // The hidden part of the window is not drawn, and clicks there pass through to the
-            // windows below.
-            IntPtr rgn = CreateRoundRectRgn(regionX, regionY, regionX + regionW + 1, regionY + regionH + 1, 16, 16);
-            SetWindowRgn(h, rgn, true);
-        }
-        else
-        {
+            DeleteObject(rgn);
             try { int round = 2; DwmSetWindowAttribute(h, 33, ref round, 4); } catch (Exception) { }
         }
-        SetForegroundWindow(h);
+        // Only take focus when entering the strip; a dropped answer that resizes the sheet
+        // must not pull focus away from the app the user moved to.
+        if (!wasPopup) SetForegroundWindow(h);
         StringBuilder b = new StringBuilder();
         b.Append("{\"ok\":true,\"mini\":true,\"hwnd\":").Append(h.ToInt64());
         b.Append(",\"bounds\":").Append(BoundsJson(miniLeft, miniTop, miniWidth, miniHeight));
@@ -1417,10 +1516,12 @@ while ($true) {
         if ($mode -eq 'mini') {
           $w = [int](Get-Arg $a 'width' 0)
           $h = [int](Get-Arg $a 'height' 0)
-          $t = [int](Get-Arg $a 'top' 6)
+          $t = [int](Get-Arg $a 'top' 0)
           $cw = [int](Get-Arg $a 'chromeW' 0)
           $ch = [int](Get-Arg $a 'chromeH' 0)
-          $raw = [UltronHands]::WindowMini($title, $w, $h, $t, $cw, $ch)
+          $scale = [double](Get-Arg $a 'scale' 1)
+          $radius = [int](Get-Arg $a 'radius' 30)
+          $raw = [UltronHands]::WindowMini($title, $w, $h, $t, $cw, $ch, $scale, $radius)
         } elseif ($mode -eq 'restore') {
           $o = Get-Arg $a 'original' $null
           $has = $false

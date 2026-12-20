@@ -57,7 +57,7 @@ function fakeQuery() {
 // A Computer stand-in: the window_frame helper, a screenshot file and the words on screen.
 function fakeComputer({ failMini = false } = {}) {
   const calls = [];
-  const state = { failRestore: false };
+  const state = { failRestore: false, failMini: false };
   const shotDir = mkdtempSync(join(tmpdir(), 'ultron-mini-shots-'));
   const screenshotPath = join(shotDir, 'screen-test.jpg');
   writeFileSync(screenshotPath, JPEG);
@@ -67,10 +67,10 @@ function fakeComputer({ failMini = false } = {}) {
     call: async (cmd, args = {}) => {
       calls.push({ cmd, args });
       if (cmd !== 'window_frame') return {};
-      if (failMini && args.mode === 'mini') throw new Error('No ULTRON window found.');
+      if ((failMini || state.failMini) && args.mode === 'mini') throw new Error('No ULTRON window found.');
       if (args.mode === 'mini') {
         mini = true;
-        return { ok: true, mini: true, hwnd: 7, bounds: { left: 470, top: 6, width: 960, height: 64 }, original };
+        return { ok: true, mini: true, hwnd: 7, bounds: { left: 470, top: 0, width: 880, height: 78 }, original };
       }
       if (args.mode === 'restore') {
         if (state.failRestore) throw new Error('The ULTRON window has closed.');
@@ -153,15 +153,17 @@ test('/api/mini shrinks the window to the top strip and puts it back where it wa
     const bad = await t.post('/api/mini', { on: 'yes' });
     assert.equal(bad.status, 400);
 
-    const on = await t.post('/api/mini', { on: true, chrome: { w: 16, h: 39 } });
+    const on = await t.post('/api/mini', { on: true, height: 78, dpr: 1.25, chrome: { w: 16, h: 39 } });
     assert.equal(on.status, 200);
-    assert.deepEqual(JSON.parse(on.body), { mini: true, applied: true, bounds: { left: 470, top: 6, width: 960, height: 64 } });
+    assert.deepEqual(JSON.parse(on.body), { mini: true, applied: true, height: 78, bounds: { left: 470, top: 0, width: 880, height: 78 } });
     const miniCall = fake.calls.find((c) => c.cmd === 'window_frame' && c.args.mode === 'mini');
     assert.ok(miniCall, 'the helper was asked for the strip');
     assert.equal(miniCall.args.title, 'ULTRON');
-    assert.equal(miniCall.args.width, 960);
-    assert.equal(miniCall.args.height, 64);
-    assert.equal(miniCall.args.top, 6);
+    assert.equal(miniCall.args.width, 880);
+    assert.equal(miniCall.args.height, 78);
+    assert.equal(miniCall.args.top, 0);
+    assert.equal(miniCall.args.scale, 1.25, 'the display scale reaches the helper');
+    assert.equal(miniCall.args.radius, 30, 'the bottom corner radius reaches the helper');
     assert.equal(miniCall.args.chromeW, 16, 'the browser frame width reaches the helper');
     assert.equal(miniCall.args.chromeH, 39, 'the browser frame height reaches the helper');
     assert.equal((await t.get('/api/state')).body.mini, true);
@@ -177,6 +179,46 @@ test('/api/mini shrinks the window to the top strip and puts it back where it wa
     assert.deepEqual(restore.args.original, fake.original, 'the saved layout goes back to the helper');
     assert.equal((await t.get('/api/state')).body.mini, false);
     assert.equal(existsSync(join(t.dir, 'mini-window.json')), false, 'the snapshot is cleared after restore');
+  } finally {
+    await t.done();
+    fake.cleanup();
+  }
+});
+
+test('/api/mini resizes the dropped reply sheet without losing the saved layout or chrome', async () => {
+  const fake = fakeComputer();
+  const t = await miniServer({ computer: fake.computer });
+  try {
+    await t.post('/api/mini', { on: true, height: 78, dpr: 1.5, chrome: { w: 16, h: 39 } });
+    const grew = await t.post('/api/mini', { on: true, height: 320 });
+    const body = JSON.parse(grew.body);
+    assert.equal(body.applied, true);
+    assert.equal(body.height, 320);
+    const calls = fake.calls.filter((c) => c.cmd === 'window_frame' && c.args.mode === 'mini');
+    const second = calls.at(-1);
+    assert.equal(second.args.width, 880);
+    assert.equal(second.args.height, 320);
+    assert.equal(second.args.top, 0);
+    assert.equal(second.args.scale, 1.5, 'the stored display scale is reused');
+    assert.equal(second.args.chromeW, 16, 'the stored browser frame width is reused');
+    assert.equal(second.args.chromeH, 39, 'the stored browser frame height is reused');
+    assert.deepEqual(second.args.original, fake.original, 'the original window snapshot is passed along');
+    const saved = JSON.parse(readFileSync(join(t.dir, 'mini-window.json'), 'utf8'));
+    assert.deepEqual(saved.original, fake.original, 'the snapshot stays the original, not the strip');
+
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 5 })).body).height, 78, 'too small clamps up');
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 9999 })).body).height, 560, 'too tall clamps down');
+
+    // A failed resize keeps the strip state, so the page can still tuck it again.
+    fake.state.failMini = true;
+    const bad = JSON.parse((await t.post('/api/mini', { on: true, height: 260 })).body);
+    assert.equal(bad.applied, false);
+    assert.equal(bad.mini, true);
+    assert.equal((await t.get('/api/state')).body.mini, true);
+    fake.state.failMini = false;
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: true, height: 78 })).body).applied, true);
+    assert.equal(JSON.parse((await t.post('/api/mini', { on: false })).body).applied, true);
+    assert.equal((await t.get('/api/state')).body.mini, false);
   } finally {
     await t.done();
     fake.cleanup();
@@ -305,11 +347,50 @@ test('a strip request gives Claude a fresh picture of the screen and keeps the c
   try {
     const r = await t2.post('/api/chat', { text: 'hello there' });
     assert.equal(r.status, 200);
+    assert.equal(eventsOf(r).some((e) => e.type === 'watch'), false, 'plain chat has no watch event');
     assert.equal(fake2.calls.some((c) => c.cmd === 'act'), false);
     assert.equal(cap2.prompts[0].some((b) => b.type === 'image'), false);
   } finally {
     await t2.done();
     fake2.cleanup();
+  }
+});
+
+test('auto watch looks only when the request needs the screen', async () => {
+  const fake = fakeComputer();
+  const cap = capturingQuery();
+  const t = await miniServer({ computer: fake.computer, queryFn: cap.queryFn });
+  try {
+    // Writing: no screenshot, no OCR, no screen note, and the strip is told watch is off.
+    const poem = await t.post('/api/chat', { text: 'write a short poem about rain', watch: 'auto' });
+    assert.equal(poem.status, 200);
+    const pe = eventsOf(poem);
+    assert.deepEqual(pe.find((e) => e.type === 'watch'), { type: 'watch', on: false });
+    assert.equal(fake.calls.some((c) => c.cmd === 'act'), false, 'no screen capture for a poem');
+    const poemContent = cap.prompts.at(-1);
+    assert.equal(poemContent.some((b) => b.type === 'image'), false);
+    assert.doesNotMatch(poemContent.filter((b) => b.type === 'text').map((b) => b.text).join('\n'), /Look at my screen first/);
+
+    // A screen question: watch is on and the picture is attached.
+    const ask = await t.post('/api/chat', { text: 'what is on my screen?', watch: 'auto' });
+    assert.deepEqual(eventsOf(ask).find((e) => e.type === 'watch'), { type: 'watch', on: true });
+    assert.equal(fake.calls.filter((c) => c.cmd === 'act' && c.action === 'screenshot').length, 1);
+    const askContent = cap.prompts.at(-1);
+    assert.ok(askContent.some((b) => b.type === 'image'), 'the screen picture rides on the message');
+    assert.match(askContent.filter((b) => b.type === 'text').map((b) => b.text).join('\n'), /Look at my screen first/);
+
+    // A PC action: watch is on too.
+    const click = await t.post('/api/chat', { text: 'click the blue button', watch: 'auto' });
+    assert.deepEqual(eventsOf(click).find((e) => e.type === 'watch'), { type: 'watch', on: true });
+    assert.equal(fake.calls.filter((c) => c.cmd === 'act' && c.action === 'screenshot').length, 2);
+
+    // An explicit watch: true always looks, even for plain text.
+    const forced = await t.post('/api/chat', { text: 'hello there', watch: true });
+    assert.deepEqual(eventsOf(forced).find((e) => e.type === 'watch'), { type: 'watch', on: true });
+    assert.equal(fake.calls.filter((c) => c.cmd === 'act' && c.action === 'screenshot').length, 3);
+  } finally {
+    await t.done();
+    fake.cleanup();
   }
 });
 
@@ -326,7 +407,7 @@ test('a strip request to the local brain: vision models get the picture, text-on
   const t1 = await miniServer({ computer: fake1.computer, ollama: o1 });
   try {
     await t1.post('/api/settings', { brain: 'local', localModel: 'qwen2.5-vl:3b' });
-    const r = await t1.post('/api/chat', { text: 'what is this?', watch: true });
+    const r = await t1.post('/api/chat', { text: 'what is this?', watch: 'auto' });
     assert.equal(r.status, 200);
     assert.ok(fake1.calls.some((c) => c.cmd === 'act' && c.action === 'screenshot'), 'the screen was captured');
     const sent = o1.chats().at(-1);
@@ -348,7 +429,7 @@ test('a strip request to the local brain: vision models get the picture, text-on
   const t2 = await miniServer({ computer: fake2.computer, ollama: o2 });
   try {
     await t2.post('/api/settings', { brain: 'local', localModel: 'qwen2.5:7b' });
-    const r = await t2.post('/api/chat', { text: 'read my screen', watch: true });
+    const r = await t2.post('/api/chat', { text: 'read my screen', watch: 'auto' });
     assert.equal(r.status, 200);
     assert.ok(fake2.calls.some((c) => c.cmd === 'act' && c.action === 'read_text'), 'the words on screen were read');
     assert.equal(fake2.calls.some((c) => c.cmd === 'act' && c.action === 'screenshot'), false, 'a text-only model needs no picture');

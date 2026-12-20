@@ -1,5 +1,5 @@
-ULTRON v8.9 - your personal AI system, powered by Claude
-========================================================
+ULTRON v10.9 - your personal AI system, powered by Claude
+==========================================================
 
 Ultron is Claude (the same engine as Claude Code) running on your own PC, with
 its own look, its own memory, and extra tools for files, research, pictures
@@ -22,7 +22,7 @@ INSTALL (one time, about 5-10 minutes)
 STEP 1 - UNZIP
 1. Right-click the downloaded zip and choose "Extract All...". Pick a
    folder that can stay in place, like Documents, and click Extract (the
-   zip makes a folder such as Documents\ULTRON-v8.9-github). Do not run
+   zip makes a folder such as Documents\ULTRON-v10.9-github). Do not run
    Ultron from inside the zip.
 2. Open the extracted folder: it holds "INSTALL ULTRON.bat",
    "START ULTRON.bat", the "app" folder, and this file.
@@ -132,44 +132,39 @@ UPDATING FROM AN OLDER ULTRON
 4. Delete the old folder once you are happy.
 
 
-NEW IN v8.9
------------
-Built on v8.8 with a minimize strip and full computer takeover for the
-local brain.
+NEW IN v10.9
+------------
+Built on v8.9 with a new liquid minimize strip and adaptive screen watching.
 
-Minimize strip:
+Minimize strip (Obsidian Drop):
 - Click the minimize-to-strip button in the top bar (or press Ctrl+M).
-  The ULTRON window shrinks into a slim black strip that stays on top at
-  the top center of the screen, so the rest of your screen stays free for
-  your work.
-- Type a request in the strip or use its mic. The strip shows what ULTRON
-  is doing and a one-line result. If a command that cannot be undone
-  needs your OK, Allow and Deny buttons appear right in the strip. Press
-  Ctrl+M or the expand button to bring back the full window.
-- Every request from the strip watches your screen: ULTRON takes a fresh
-  screenshot and gives it to the active brain. Claude and local vision
-  models get the picture; a text-only local model gets the words on
-  screen. Then ULTRON works on your PC (files, apps, the mouse, the
-  keyboard) as usual.
-- The minimize strip needs Windows. On macOS and Linux the strip button
-  says so and the window stays in its normal size.
+  The window becomes a sheet of black liquid glass fused to the top edge
+  of the screen: flat on top, rounded 30px lower corners, no frame and no
+  white outlines, with a small drop lip at the bottom centre.
+- Screen watching is now adaptive. The strip looks at your screen only
+  when your request needs it: screen questions and actions on your PC
+  ("what is on my screen?", "click the blue button", "where is the
+  download button?") get a fresh screenshot; writing, plain questions,
+  chat-only requests, and opening an app or web address do not. The
+  status line says "Looking at your screen" when it looks. The idle line
+  is "Ready - screen only when needed".
+- The answer drops down in a readable sheet with formatted text, lists
+  and code blocks. The arrow on the drop lip puts the answer away (the
+  sheet folds back to the compact bar and the arrow points down); click
+  the arrow again to reopen the same answer without sending it again.
+- Sending a new request while an answer is open folds the old sheet
+  first. Allow and Deny buttons still appear in the strip for commands
+  that cannot be undone, and the strip stays compact while they wait.
+- Press Ctrl+M or the restore button to bring back the full window.
 
-Local brain takeover:
-- The free local (Ollama) brain can take over your computer like Claude
-  when "Let the local brain use tools" is on (default in Settings > Local
-  brain): it controls the real mouse, keyboard and screen, works in the
-  minimize strip, and follows the same safety check, backups and activity
-  log as Claude (none of them in HACK MODE).
-- Settings > Local brain explains this, and the local brain's standing
-  orders now tell it clearly how to look at the screen and act on it.
+Fixes:
+- The strip uses the Windows display scale and hides the browser title
+  bar, so only the liquid sheet shows on screen, with no boxy white edge.
+- Long replies scroll inside the dropped sheet, and the sheet height fits
+  the reply from 232 to 442 pixels instead of one fixed box.
 
-Safety:
-- Requests from the strip send a screenshot of your screen to the active
-  brain (Claude, or the local model on this PC). Emergency stop (mouse in
-  the top-left corner, Esc or Stop) still works while the strip is on top.
-
-- The version is now 8.9.0 (shown as v8.9 in the window). Self-upgrades
-  move it to 8.9.1, then higher.
+- The version is now 10.9.0 (shown as v10.9 in the window). Self-upgrades
+  move it to 10.9.1, then higher.
 
 
 NEW IN v8.8
@@ -519,7 +514,7 @@ Self-improve:
 - Settings > Self-improve > "Let me review upgrades first" makes a finished
   upgrade wait for you (Apply & restart, Discard, See changes). The same
   section lists past upgrades and keeps the last 5 versions to roll back to.
-- Each upgrade raises the version by one step (8.9.0, then 8.9.1). Upgrades
+- Each upgrade raises the version by one step (10.9.0, then 10.9.1). Upgrades
   can't add npm packages, and the swap works on Windows only. Your data folder
   (%APPDATA%\Ultron) is never part of an upgrade.
 
@@ -678,9 +673,11 @@ WHAT ULTRON CAN DO
 - Build and test software: web apps, tools, dashboards, scripts, games.
 - See your screen: "look at my spreadsheet", "what's this error?".
 - Minimize strip: press Ctrl+M (or click the minimize button in the top
-  bar) to shrink the window into a black strip that stays on top of the
-  screen. Every request from the strip watches your screen first. Press
-  Ctrl+M or the expand button to restore the full window.
+  bar) to shrink the window into a liquid black sheet fused to the top of
+  the screen. It watches your screen only when a request needs it, and
+  replies drop down in a readable sheet that the drop-lip arrow folds
+  away and reopens. Press Ctrl+M or the restore button to restore the
+  full window.
 - Local brain takeover: with tools on, the free local brain can move the
   real mouse, type on the keyboard, read the screen and use every Ultron
   tool, just like Claude.
@@ -723,12 +720,13 @@ SAFETY (please read)
 - When Ultron is using your mouse and keyboard, push the mouse into the
   top-left corner to stop it instantly (or press Esc in Ultron's window,
   or click Stop, also in the strip).
-- Every request sent from the minimize strip takes a screenshot of your
-  screen and sends it to the active brain (Claude, or the local model on
-  this PC). With the safety check on, Allow and Deny buttons for
-  commands that cannot be undone show in the strip. HACK MODE applies in
-  the strip too; the strip stays on top of other windows until you
-  restore the window.
+- The minimize strip looks at your screen only when a request needs it
+  (a screen question or an action on your PC). When it does, it takes a
+  screenshot and sends it to the active brain (Claude, or the local model
+  on this PC); writing and plain questions get no screen look. With the
+  safety check on, Allow and Deny buttons for commands that cannot be
+  undone show in the strip. HACK MODE applies in the strip too; the strip
+  stays on top of other windows until you restore the window.
 
 
 COSTS

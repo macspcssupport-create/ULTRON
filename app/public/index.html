@@ -629,23 +629,35 @@
     </div>
   </dialog>
 
-  <!-- Minimize strip: the whole window while minimized (a slim black strip at the top of the screen). -->
+  <!-- Minimize strip: the whole window while minimized. A liquid obsidian sheet fused to the top of the screen. -->
   <section class="mini-strip" id="miniStrip" hidden aria-label="ULTRON top strip">
-    <div class="mini-top">
-      <span class="mini-dot" id="miniDot" aria-hidden="true"></span>
-      <span class="mini-status" id="miniStatus" role="status" aria-live="polite">Ready</span>
-      <span class="mini-confirm" id="miniConfirm" hidden>
-        <button type="button" class="mini-allow" id="miniAllow">Allow</button>
-        <button type="button" class="mini-deny" id="miniDeny">Deny</button>
-      </span>
+    <div class="mini-shell">
+      <form class="mini-bar" id="miniForm" autocomplete="off">
+        <span class="mini-orb" id="miniOrb" aria-hidden="true"></span>
+        <div class="mini-center">
+          <input id="miniInput" type="text" placeholder="Tell ULTRON what to do…" aria-label="Message Ultron from the top strip" spellcheck="false">
+          <div class="mini-sub">
+            <span class="mini-status" id="miniStatus" role="status" aria-live="polite">Ready · screen only when needed</span>
+            <span class="mini-confirm" id="miniConfirm" hidden>
+              <button type="button" class="mini-allow" id="miniAllow">Allow</button>
+              <button type="button" class="mini-deny" id="miniDeny">Deny</button>
+            </span>
+          </div>
+        </div>
+        <div class="mini-actions">
+          <button type="button" class="mini-btn" id="miniMic" title="Talk to Ultron" aria-label="Talk to Ultron"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button type="submit" class="mini-btn mini-send" id="miniSend" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" class="i-send"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg viewBox="0 0 24 24" class="i-stop"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></button>
+          <button type="button" class="mini-btn" id="miniRestore" title="Restore window (Ctrl+M)" aria-label="Restore window"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg></button>
+        </div>
+      </form>
+      <div class="mini-answer" id="miniAnswer" aria-live="polite">
+        <div class="mini-answer-eyebrow" id="miniAnswerNote">ULTRON · REPLY</div>
+        <div class="md" id="miniAnswerBody"></div>
+      </div>
     </div>
-    <form class="mini-row" id="miniForm" autocomplete="off">
-      <span class="mini-orb" aria-hidden="true"></span>
-      <input id="miniInput" type="text" placeholder="Tell ULTRON what to do…" aria-label="Message Ultron from the top strip" spellcheck="false">
-      <button type="button" class="mini-btn" id="miniMic" title="Talk to Ultron" aria-label="Talk to Ultron"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-      <button type="submit" class="mini-btn mini-send" id="miniSend" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" class="i-send"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg viewBox="0 0 24 24" class="i-stop"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></button>
-      <button type="button" class="mini-btn" id="miniRestore" title="Restore window (Ctrl+M)" aria-label="Restore window"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg></button>
-    </form>
+    <button type="button" class="mini-lip" id="miniTuck" title="No answer to open" aria-label="No answer to open" aria-expanded="false" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>
+    </button>
   </section>
 
   <div class="toast" id="toast" role="status" hidden></div>

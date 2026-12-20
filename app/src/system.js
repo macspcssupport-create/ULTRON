@@ -33,10 +33,13 @@ function edgePath() {
 }
 
 // Opens Ultron in its own app window (Edge app mode on Windows), else the default browser.
+// --disable-direct-composition keeps Edge on the normal window surface, so the liquid
+// silhouette (SetWindowRgn in hands.ps1) really clips the window instead of showing the
+// browser's pale frame around it.
 export function openWindow(url) {
   if (process.platform === 'win32') {
     const edge = edgePath();
-    if (edge) return detached(edge, [`--app=${url}`, '--window-size=1400,900']);
+    if (edge) return detached(edge, [`--app=${url}`, '--window-size=1400,900', '--disable-direct-composition']);
     return detached('cmd.exe', ['/c', 'start', '', url], { windowsHide: true });
   }
   if (process.platform === 'darwin') {
