@@ -1,7 +1,7 @@
 // Open websites, apps and files on sir's real desktop (not Ultron's private browser).
 // One small tool the brains can trust: "open YouTube", "open Chrome", "open Discord".
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { win32, posix, join, resolve } from 'node:path';
 
@@ -27,6 +27,8 @@ const SITE_ALIASES = {
   maps: 'https://www.google.com/maps/',
   translate: 'https://translate.google.com/',
   wikipedia: 'https://www.wikipedia.org/',
+  'youtube music': 'https://music.youtube.com/',
+  'yt music': 'https://music.youtube.com/',
 };
 
 // App links that only start an installed app or open a system page. Everything
@@ -35,9 +37,9 @@ const APP_SCHEMES = new Set(['spotify:', 'steam:', 'ms-settings:', 'mailto:', 't
 
 // Downloaded programs and scripts are not opened by a link or file path; the user
 // can start those themselves, or ask Ultron by app name after checking them.
-const PROGRAM_FILE = /\.(exe|bat|cmd|com|msi|msp|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|scr|pif|hta|reg|cpl|dll|lnk|url|inf|scf|appref-ms)$/i;
+const PROGRAM_FILE = /\.(exe|bat|cmd|com|msi|msp|ps1|psm1|psd1|ps2|vbs|vbe|js|jse|wsf|wsh|scr|pif|hta|reg|cpl|dll|lnk|url|inf|scf|appref-ms|py|pyw|jar|msc|application|xbap|gadget)$/i;
 // File names that look like domains ("notes.txt") are files, not websites.
-const FILE_EXT = /\.(txt|pdf|docx?|xlsx?|pptx?|csv|json|xml|md|py|js|ts|html?|css|png|jpe?g|gif|webp|svg|mp3|mp4|mov|avi|mkv|zip|rar|7z|tar|gz|log|ini|bat|cmd|exe|lnk|url|inf|scf|ps1)$/i;
+const FILE_EXT = /\.(txt|pdf|docx?|xlsx?|pptx?|csv|json|xml|md|py|pyw|js|jse|ts|html?|css|png|jpe?g|gif|webp|svg|mp3|mp4|mov|avi|mkv|zip|rar|7z|tar|gz|log|ini|msi|msp|bat|cmd|exe|lnk|url|inf|scf|ps1|psm1|psd1|ps2|vbs|vbe|wsf|wsh|scr|pif|hta|reg|cpl|dll|jar|msc|appref-ms|application|xbap|gadget)$/i;
 // Extensions that are also real top-level domains: "example.md" or "example.zip" is a
 // website unless a file of that name exists on this PC.
 const DOMAIN_EXTRA_TLDS = new Set(['md', 'zip', 'mov', 'py', 'sh', 'rs', 'pl', 'so', 'ai', 'gg', 'me', 'tv', 'cc', 'io', 'co', 'app', 'dev']);
@@ -95,6 +97,12 @@ const BROWSERS = [
   },
 ];
 const DEFAULT_NAMES = new Set(['', 'default', 'browser', 'default browser', 'web browser', 'my browser']);
+// A dotted host with a port (example.com:8080) is a web address, not a scheme.
+const HOST_PORT = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d+(?:[/?#]|$)/i;
+const isKnownBrowser = (name) => {
+  const want = String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return BROWSERS.some((b) => b.id === want || b.names.includes(want));
+};
 
 // Candidate paths or command names for a browser on this system.
 function browserCandidates(b, platform, env) {
@@ -140,15 +148,18 @@ export function toWebUrl(raw) {
   const bare = s.toLowerCase().replace(/^www\./, '').replace(/\/+$/, '');
   if (Object.hasOwn(SITE_ALIASES, bare)) return SITE_ALIASES[bare];
   // Another scheme (file:, javascript:, C:\...) is not a web address; host:port is.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^(localhost|127\.0\.0\.1|\[::1\]):\d+/i.test(s)) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^(localhost|127\.0\.0\.1|\[::1\]):\d+/i.test(s) && !HOST_PORT.test(s)) return null;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i.test(s)) return `http://${s}`;
   if (FILE_EXT.test(s)) {
     const domainLike = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(s) && DOMAIN_EXTRA_TLDS.has(s.toLowerCase().split('.').pop());
     if (!domainLike) return null;
   }
-  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#].*)?$/i.test(s) && !/\s/.test(s)) {
+  // Spaces in the path or query of a bare address (youtube.com/results?search_query=lofi hip hop)
+  // are encoded; an address host itself still cannot hold spaces.
+  const spaced = /[\r\n\t]/.test(s) ? null : s.replace(/ +/g, '%20');
+  if (spaced && /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#].*)?$/i.test(spaced)) {
     try {
-      return new URL(`https://${s}`).href;
+      return new URL(`https://${spaced}`).href;
     } catch {
       return null;
     }
@@ -167,17 +178,19 @@ const safeExists = (exists, path) => {
 
 // Starts a program without waiting for the app to close. A missing program comes back
 // as an error; a program that keeps running is left alone.
-function launch(spawnFn, cmd, args, { check = 'spawn', timeoutMs = 1500 } = {}) {
+function launch(spawnFn, cmd, args, { check = 'spawn', timeoutMs = 1500, timeoutFails = false, onStdout = null } = {}) {
   return new Promise((done, bad) => {
     let child;
     try {
-      child = spawnFn(cmd, args, { detached: true, stdio: check === 'exit' ? ['ignore', 'ignore', 'pipe'] : 'ignore', windowsHide: true });
+      const stdio = check === 'exit' ? [onStdout ? 'pipe' : 'ignore', onStdout ? 'pipe' : 'ignore', 'pipe'] : 'ignore';
+      child = spawnFn(cmd, args, { detached: true, stdio, windowsHide: true });
     } catch (e) {
       bad(e);
       return;
     }
     let over = false;
     let errText = '';
+    let outText = '';
     let timer = null;
     const finish = (err) => {
       if (over) return;
@@ -185,8 +198,9 @@ function launch(spawnFn, cmd, args, { check = 'spawn', timeoutMs = 1500 } = {}) 
       clearTimeout(timer);
       try { child?.unref?.(); } catch { /* already gone */ }
       if (err) bad(err);
-      else done();
+      else done(outText);
     };
+    try { child?.stdout?.on?.('data', (d) => { outText = `${outText}${d}`.slice(-2000); }); } catch { /* no stdout pipe */ }
     try { child?.stderr?.on?.('data', (d) => { errText = `${errText}${d}`.slice(-600); }); } catch { /* no stderr pipe */ }
     child?.on?.('error', (e) => finish(new Error(`Could not start ${cmd}: ${e.message}`)));
     if (check === 'exit') {
@@ -200,7 +214,7 @@ function launch(spawnFn, cmd, args, { check = 'spawn', timeoutMs = 1500 } = {}) 
     } else {
       child?.on?.('spawn', () => finish());
     }
-    timer = setTimeout(() => finish(), timeoutMs);
+    timer = setTimeout(() => finish(timeoutFails ? new Error('it took too long') : undefined), timeoutMs);
     timer.unref?.();
   });
 }
@@ -222,11 +236,49 @@ function startApp(spawnFn, app, platform) {
 // Did a short system command succeed (exit 0)? Used to check that an app exists.
 async function exitsOk(spawnFn, cmd, args) {
   try {
-    await launch(spawnFn, cmd, args, { check: 'exit', timeoutMs: 3000 });
+    await launch(spawnFn, cmd, args, { check: 'exit', timeoutMs: 3000, timeoutFails: true });
     return true;
   } catch {
     return false;
   }
+}
+
+// Runs a short system command for its text output (where.exe / reg.exe).
+async function captureOk(spawnFn, cmd, args) {
+  try {
+    const out = await launch(spawnFn, cmd, args, { check: 'exit', timeoutMs: 3000, timeoutFails: true, onStdout: true });
+    return { ok: true, out: String(out || '') };
+  } catch {
+    return { ok: false, out: '' };
+  }
+}
+
+// The executable to start for a Windows app name: an alias (word -> winword.exe), then
+// the full path from where.exe or the App Paths registry (the same list Win+R uses).
+async function resolveWindowsProgram(spawnFn, app) {
+  const lower = app.toLowerCase();
+  const alias = Object.hasOwn(WINDOWS_APP_ALIASES, lower) ? WINDOWS_APP_ALIASES[lower] : '';
+  const name = alias && !alias.endsWith(':') ? alias : app;
+  const where = await captureOk(spawnFn, 'where.exe', [name]);
+  if (where.ok) {
+    const line = where.out.split(/\r?\n/).map((x) => x.trim()).find((x) => x && /\.exe$/i.test(x));
+    if (line) return line;
+  }
+  const exe = /\.exe$/i.test(name) ? name : `${name}.exe`;
+  const key = 'Microsoft\\Windows\\CurrentVersion\\App Paths';
+  for (const root of [`HKCU\\SOFTWARE\\${key}`, `HKLM\\SOFTWARE\\${key}`, `HKLM\\SOFTWARE\\WOW6432Node\\${key}`]) {
+    const reg = await captureOk(spawnFn, 'reg.exe', ['query', `${root}\\${exe}`, '/ve']);
+    if (!reg.ok) continue;
+    for (const line of reg.out.split(/\r?\n/)) {
+      const m = /\bREG_(?:EXPAND_)?SZ\s+(.+)$/i.exec(line);
+      if (m) {
+        const path = m[1].trim().replace(/^"|"$/g, '');
+        if (path) return path;
+      }
+    }
+  }
+  if (where.ok) return name;
+  return '';
 }
 
 // Windows starts a bare app name through PATH (where.exe) or the App Paths registry
@@ -241,9 +293,14 @@ async function hasWindowsApp(spawnFn, name) {
   return false;
 }
 
-function startWithProgram(spawnFn, app, file, platform) {
-  if (!SAFE_APP.test(app)) return Promise.reject(new Error(`"${app}" is not a safe app name.`));
+async function startWithProgram(spawnFn, app, file, platform) {
+  if (!SAFE_APP.test(app)) throw new Error(`"${app}" is not a safe app name.`);
   if (platform === 'darwin') return launch(spawnFn, 'open', ['-a', app, file], { check: 'exit' });
+  if (platform === 'win32') {
+    const exe = await resolveWindowsProgram(spawnFn, app);
+    if (!exe) throw new Error(`couldn't find an app called "${app}" on this PC.`);
+    return launch(spawnFn, exe, [file]);
+  }
   return launch(spawnFn, app, [file]);
 }
 
@@ -263,6 +320,13 @@ export async function openTarget({
   cwd = process.cwd(),
   home = homedir(),
   exists = existsSync,
+  isDir = (p) => {
+    try {
+      return statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  },
   spawnFn = spawn,
   waitMs = 1500,
 } = {}) {
@@ -275,7 +339,8 @@ export async function openTarget({
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(raw);
   const isPath = /^[a-z]:[\\/]/i.test(raw);
   const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(raw);
-  if (scheme && !/^https?$/i.test(scheme[1]) && !isPath && !isLocal) {
+  const isHostPort = HOST_PORT.test(raw);
+  if (scheme && !/^https?$/i.test(scheme[1]) && !isPath && !isLocal && !isHostPort) {
     const proto = `${scheme[1].toLowerCase()}:`;
     if (!APP_SCHEMES.has(proto)) throw new Error(`can't launch "${raw}": that kind of link is not safe to open.`);
     // Spaces in a mailto: subject or body are encoded instead of refused.
@@ -299,16 +364,21 @@ export async function openTarget({
     .replace(/\$env:([A-Za-z_]\w*)/gi, (m, k) => env[k] ?? env[k.toUpperCase()] ?? m);
   const expanded = envText === '~' || envText.startsWith('~/') || envText.startsWith('~\\') ? join(home, envText.slice(1)) : envText;
   const KNOWN_FOLDERS = { desktop: 'Desktop', documents: 'Documents', downloads: 'Downloads', pictures: 'Pictures', music: 'Music', videos: 'Videos' };
-  const named = !pathLike && !/[\\/]/.test(raw) ? KNOWN_FOLDERS[raw.toLowerCase()] : '';
+  // Bare folder names and known-folder paths (Desktop\\notes.txt) point at sir's real folders.
+  const folderMatch = !pathLike ? /^(desktop|documents|downloads|pictures|music|videos)(?:[\\/](.*))?$/i.exec(expanded) : null;
+  const named = folderMatch ? KNOWN_FOLDERS[folderMatch[1].toLowerCase()] : '';
   // A bare program name like chrome.exe or notepad.exe is an app, not a missing file.
-  const bareExe = platform === 'win32' && !/[\\/]/.test(raw) && /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.(?:exe|bat|cmd|com)$/i.test(raw);
-  const file = bareExe ? '' : resolve(cwd, named ? join(home, named) : expanded);
+  const bareExe = platform === 'win32' && !/[\\/]/.test(raw) && /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.exe$/i.test(raw);
+  const cwdFile = resolve(cwd, expanded);
+  const folderFile = folderMatch ? resolve(home, named, folderMatch[2] || '') : '';
+  const file = bareExe ? '' : folderMatch ? (folderMatch[2] !== undefined && safeExists(exists, cwdFile) ? cwdFile : folderFile) : cwdFile;
   const onDisk = file ? safeExists(exists, file) : false;
   const url = onDisk ? null : toWebUrl(raw);
   // A path or a file name that is not there gets a clear error, not an app launch.
-  if (file && !onDisk && !url && (pathLike || named || FILE_EXT.test(raw))) throw new Error(`couldn't find a file at ${file}.`);
+  const pathHint = pathLike || named || FILE_EXT.test(raw) || /[\\/]/.test(raw) || envText !== raw;
+  if (file && !onDisk && !url && pathHint) throw new Error(`couldn't find a file at ${file}.`);
   if (onDisk) {
-    if (PROGRAM_FILE.test(file)) throw new Error(`"${raw}" is a program or script file. Ask sir before running it, or give the app name (like notepad).`);
+    if (PROGRAM_FILE.test(file) && !isDir(file)) throw new Error(`"${raw}" is a program or script file. Ask sir before running it, or give the app name (like notepad).`);
     if (appName && !DEFAULT_NAMES.has(appName.toLowerCase())) {
       const chosen = findBrowser(appName, { platform, env, exists });
       if (chosen && chosen.kind === 'browser') {
@@ -316,6 +386,10 @@ export async function openTarget({
         return { kind: 'file', target: file, where: chosen.label };
       }
       if (!chosen) {
+        if (isKnownBrowser(appName)) {
+          const have = availableBrowsers({ platform, env, exists }).map((b) => b.label);
+          throw new Error(`no browser called "${appName}" on this PC.${have.length ? ` Browsers found: ${have.join(', ')}.` : ''}`);
+        }
         // Open the file with a named program (notepad, mspaint ...).
         await startWithProgram(spawnFn, appName, file, platform);
         return { kind: 'file', target: file, where: appName };
@@ -360,7 +434,12 @@ export async function openTarget({
   }
   let launchName = raw;
   if (platform === 'win32') {
-    const alias = WINDOWS_APP_ALIASES[raw.toLowerCase()];
+    // "the calculator", "calculator app" and "File Explorer window" mean the same app.
+    const appWords = raw.replace(/^the\s+/i, '').replace(/\s+(?:app|application|window)$/i, '').trim();
+    const aliasKey = Object.hasOwn(WINDOWS_APP_ALIASES, raw.toLowerCase())
+      ? raw.toLowerCase()
+      : Object.hasOwn(WINDOWS_APP_ALIASES, appWords.toLowerCase()) ? appWords.toLowerCase() : '';
+    const alias = aliasKey ? WINDOWS_APP_ALIASES[aliasKey] : '';
     if (alias && alias.endsWith(':')) {
       await startLink(spawnFn, alias, platform);
       return { kind: 'app', target: raw, where: 'Windows' };

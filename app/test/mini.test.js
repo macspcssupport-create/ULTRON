@@ -55,7 +55,7 @@ function fakeQuery() {
 }
 
 // A Computer stand-in: the window_frame helper, a screenshot file and the words on screen.
-function fakeComputer({ failMini = false } = {}) {
+function fakeComputer({ failMini = false, lines = [{ text: 'Invoice total 42 dollars', rect: [10, 20, 300, 40] }] } = {}) {
   const calls = [];
   const state = { failRestore: false, failMini: false };
   const shotDir = mkdtempSync(join(tmpdir(), 'ultron-mini-shots-'));
@@ -87,7 +87,7 @@ function fakeComputer({ failMini = false } = {}) {
     async act(action, p = {}) {
       calls.push({ cmd: 'act', action, args: p });
       if (action === 'screenshot') return { path: screenshotPath, mime: 'image/jpeg', imageW: 1288, imageH: 724 };
-      if (action === 'read_text') return { lines: [{ text: 'Invoice total 42 dollars', rect: [10, 20, 300, 40] }], ms: 5 };
+      if (action === 'read_text') return { lines, ms: 5 };
       throw new Error(`Unexpected computer action in test: ${action}`);
     },
   };
@@ -522,5 +522,105 @@ test('a strip request to the local brain: vision models get the picture, text-on
     await t2.done();
     await o2.close();
     fake2.cleanup();
+  }
+});
+
+test('a strip watch screenshot asks for all screens, and strip-band words are left out of the text watch', async () => {
+  const fake = fakeComputer();
+  const cap = capturingQuery();
+  const t = await miniServer({ computer: fake.computer, queryFn: cap.queryFn });
+  try {
+    await t.post('/api/chat', { text: 'what is on my screen?', watch: true });
+    const shot = fake.calls.find((c) => c.cmd === 'act' && c.action === 'screenshot');
+    assert.deepEqual(shot.args, { screen: 'all' }, 'every monitor is captured, not only the window in front');
+  } finally {
+    await t.done();
+    fake.cleanup();
+  }
+
+  const o = await fakeOllama({ 'POST /api/chat': (req, res) => ndjson(res, [part('The invoice total is 42 dollars.'), last]) });
+  const wordFake = fakeComputer({ lines: [
+    { text: 'ULTRON strip words', rect: [10, 20, 300, 40] },
+    { text: 'Invoice total 42 dollars', rect: [10, 200, 300, 240] },
+    { text: 'Second monitor note', rect: [10, -300, 300, -260] },
+  ] });
+  const t2 = await miniServer({ computer: wordFake.computer, ollama: o });
+  try {
+    await t2.post('/api/settings', { brain: 'local', localModel: 'qwen2.5:7b' });
+    await t2.post('/api/mini', { on: true, height: 56, dpr: 1.5, chrome: { w: 16, h: 39 } });
+    const r = await t2.post('/api/chat', { text: 'read my screen', watch: 'auto' });
+    assert.equal(r.status, 200);
+    const readAct = wordFake.calls.find((c) => c.cmd === 'act' && c.action === 'read_text');
+    assert.deepEqual(readAct.args, { screen: 'all' }, 'the text watch reads every monitor');
+    const user = o.chats().at(-1).messages.at(-1);
+    assert.match(user.content, /Invoice total 42 dollars/);
+    assert.match(user.content, /Second monitor note/, 'a monitor above the primary keeps its words');
+    assert.doesNotMatch(user.content, /ULTRON strip words/, 'the strip is not part of the work on screen');
+  } finally {
+    await t2.done();
+    await o.close();
+    wordFake.cleanup();
+  }
+});
+
+test('a restore answer that says it failed keeps the strip on and the snapshot, and a failed start restore keeps the file', async () => {
+  for (const answer of [{ ok: false, error: 'Could not put the window back.' }, { ok: true, restored: false }]) {
+    const fake = fakeComputer();
+    const base = fake.computer.helper.call;
+    let mode = 'ok';
+    fake.computer.helper.call = async (cmd, args = {}) => {
+      if (cmd === 'window_frame' && args.mode === 'restore' && mode !== 'ok') {
+        fake.calls.push({ cmd, args });
+        return mode === 'bad' ? answer : await base(cmd, args);
+      }
+      return base(cmd, args);
+    };
+    const t = await miniServer({ computer: fake.computer });
+    try {
+      await t.post('/api/mini', { on: true });
+      mode = 'bad';
+      const bad = JSON.parse((await t.post('/api/mini', { on: false })).body);
+      assert.equal(bad.applied, false, JSON.stringify(answer));
+      assert.equal(bad.mini, true);
+      assert.match(bad.error, /Could not put the window back|not restored/);
+      assert.equal((await t.get('/api/state')).body.mini, true, 'the strip state stays on');
+      assert.equal(existsSync(join(t.dir, 'mini-window.json')), true, 'the snapshot stays for a retry');
+      mode = 'ok';
+      const ok = JSON.parse((await t.post('/api/mini', { on: false })).body);
+      assert.equal(ok.applied, true);
+      assert.equal(existsSync(join(t.dir, 'mini-window.json')), false);
+    } finally {
+      await t.done();
+      fake.cleanup();
+    }
+  }
+
+  // A leftover snapshot whose restore fails at start stays on disk.
+  const fake3 = fakeComputer();
+  const base3 = fake3.computer.helper.call;
+  fake3.computer.helper.call = async (cmd, args = {}) => {
+    if (cmd === 'window_frame' && args.mode === 'restore') {
+      fake3.calls.push({ cmd, args });
+      return { ok: false, error: 'Could not put the window back.' };
+    }
+    return base3(cmd, args);
+  };
+  const dir3 = mkdtempSync(join(tmpdir(), 'ultron-mini-'));
+  writeFileSync(join(dir3, 'mini-window.json'), JSON.stringify({ original: fake3.original, at: 1 }));
+  const s3 = await startServer({
+    dataDir: dir3, port: 0, queryFn: fakeQuery(), home: dir3,
+    schedulerEveryMs: 0, watcherEveryMs: 0, digestEveryMs: 0, notifyDesktopFn: () => {},
+    makeComputer: () => fake3.computer,
+  });
+  try {
+    assert.ok(await waitFor(() => fake3.calls.some((c) => c.cmd === 'window_frame' && c.args.mode === 'restore')), 'restore ran at start');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(existsSync(join(dir3, 'mini-window.json')), true, 'a failed start restore keeps the snapshot');
+    await s3.close();
+    assert.equal(existsSync(join(dir3, 'mini-window.json')), true, 'a failed restore on close keeps the snapshot too');
+  } finally {
+    await s3.close().catch(() => {});
+    rmSync(dir3, { recursive: true, force: true });
+    fake3.cleanup();
   }
 });

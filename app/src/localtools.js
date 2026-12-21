@@ -21,8 +21,8 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const LIST_MAX = 200;
 const DESCRIPTION_MAX = 80; // longer parameter descriptions cost tokens on every request
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
-const BROWSER_ACTIONS = ['open', 'read', 'click', 'type', 'select', 'hover', 'wait', 'press', 'scroll', 'back', 'forward', 'reload', 'close', 'eval', 'screenshot', 'console'];
-const NAV = new Set(['back', 'forward', 'reload', 'close']);
+const BROWSER_ACTIONS = ['open', 'read', 'click', 'type', 'select', 'hover', 'wait', 'press', 'scroll', 'back', 'forward', 'reload', 'close', 'eval', 'screenshot', 'console', 'new_tab', 'tabs', 'close_tab', 'switch_tab'];
+const NAV = new Set(['back', 'forward', 'reload', 'close', 'new_tab', 'tabs', 'close_tab', 'switch_tab']);
 
 // Names small models reach for out of habit, mapped to ours. The canonical names
 // are matched without regard to case below, so "Read" and "PowerShell" both work.
@@ -75,6 +75,7 @@ const isTrue = (v) => v === true || v === 1 || /^(?:true|yes|1)$/i.test(String(v
 // the last program it ran.
 const PS_HEAD = [
   "$ProgressPreference = 'SilentlyContinue'",
+  "$ErrorActionPreference = 'Stop'",
   '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false',
   '$OutputEncoding = [Console]::OutputEncoding',
 ].join('\r\n');
@@ -99,11 +100,24 @@ const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const sizeText = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
 
 // Long output keeps its start and its end, which is where the answer usually is.
+const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
+// Move a cut point off the middle of a surrogate pair, so an emoji never becomes two broken units.
+function cutBefore(s, i) {
+  return i > 0 && i < s.length && isHigh(s.charCodeAt(i - 1)) && isLow(s.charCodeAt(i)) ? i - 1 : i;
+}
+function cutAfter(s, i) {
+  return i > 0 && i < s.length && isHigh(s.charCodeAt(i - 1)) && isLow(s.charCodeAt(i)) ? i + 1 : i;
+}
+
 export function headTail(text, cap = SHELL_CAP) {
   const s = String(text ?? '');
   if (s.length <= cap) return s;
   const half = Math.floor((cap - 40) / 2);
-  return `${s.slice(0, half)}\n…(${s.length - 2 * half} characters cut)…\n${s.slice(-half)}`;
+  const headEnd = cutBefore(s, half);
+  const tailStart = cutAfter(s, s.length - half);
+  const cut = s.length - headEnd - (s.length - tailStart);
+  return `${s.slice(0, headEnd)}\n…(${Math.max(0, cut)} characters cut)…\n${s.slice(tailStart)}`;
 }
 
 // Collects a command's output without ever holding more than its start and end.
@@ -111,17 +125,22 @@ function outputKeeper(cap) {
   let head = '';
   let tail = '';
   let total = 0;
+  const trimTail = (s) => {
+    if (s.length <= cap) return s;
+    return s.slice(cutAfter(s, s.length - cap));
+  };
   return {
     add(s) {
       if (!s) return;
       total += s.length;
       let rest = s;
       if (head.length < cap) {
-        const take = Math.min(cap - head.length, rest.length);
+        let take = Math.min(cap - head.length, rest.length);
+        if (take < rest.length) take = cutBefore(rest, take);
         head += rest.slice(0, take);
         rest = rest.slice(take);
       }
-      if (rest) tail = (tail + rest).slice(-cap);
+      if (rest) tail = trimTail(tail + rest);
     },
     text() {
       const gap = total - head.length - tail.length;
@@ -360,12 +379,12 @@ function flatten(result, vision) {
 function computerDescription(actions, vision) {
   const base = "Take over this PC: its real screen, mouse and keyboard. Look first, then act. To open a website or app for sir, use open instead.";
   if (!actions.includes('observe')) {
-    return `${base} Take a screenshot first, then left_click with coordinate [x, y] from it (right_click and double_click too). key: ctrl+s, alt+tab, Return. type sends text to the focused window; window {name} focuses that window first.`;
+    return `${base} Take a screenshot first, then left_click with coordinate [x, y] from it (right_click and double_click too). key: ctrl+s, alt+tab, Return, win, win+Left, volumeup, space. type sends text to the focused window; window {name} focuses that window first.`;
   }
   const look = vision
-    ? 'observe (UI elements with ids), read_text (words on screen), screenshot (the picture), windows'
-    : 'observe (UI elements with ids), read_text (words on screen), windows';
-  return `${base} Look: ${look}. Act: click_element {element}, click_text {text}, left_click with coordinate [x, y] (right_click, double_click too), type {text}, key {text: "ctrl+s"}, scroll, focus_window {window}. type and key go to the focused window; window {name} focuses it first. actions: several steps in order, one look at the end. look: "none" skips the look after acting.`;
+    ? 'observe (UI elements with ids), read_text (words on screen), screenshot (the picture), windows, zoom {region} (small text; after a screenshot)'
+    : 'observe (UI elements with ids), read_text (words on screen), windows, zoom {region} (small text; after a screenshot)';
+  return `${base} Look: ${look}. Act: click_element {element}, click_text {text}, left_click with coordinate [x, y] (right_click, double_click too), left_click_drag {start_coordinate, coordinate}, type {text}, key {text: "ctrl+s", "win+Left", "volumeup", "space"}, scroll {scroll_direction, scroll_amount}, focus_window {window}. type and key go to the focused window; window {name} focuses it first. actions: several steps in order, one look at the end. look: "none" skips the look after acting.`;
 }
 
 const fn = (name, description, properties, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -448,7 +467,7 @@ export function createLocalToolkit({
     schemas.push(fn('browser', "Ultron's OWN private browser (headless; not sir's browser and without their logins; sir only sees it in the Browser panel). read gives the page with [ref=eN] marks; click, select and hover take ref or selector. select: value, label or index. wait: selector, text or ms. Always read before click or type.", {
       action: { type: 'string', enum: browserActions },
       url: str(), ref: str('like e12, from read'), selector: str(), text: str(), keys: str('like Enter or Control+A'), dy: { type: 'number', description: 'scroll pixels, 600 is about a screen' }, dx: { type: 'number', description: 'scroll sideways pixels' }, mode: { type: 'string', enum: ['ai', 'text'], description: 'read: snapshot with refs (ai) or plain text' }, all: bool('console: every message type'), expression: str('JavaScript, for eval'), submit: bool('press Enter after typing'), clear: bool('clear the field first'),
-      value: str('select: option value'), label: str('select: visible option text'), index: { type: 'number', description: 'select: option number from 0' }, x: { type: 'number', description: 'click: x from a screenshot' }, y: { type: 'number', description: 'click: y from a screenshot' }, double: bool('click twice'), right: bool('right click'), ms: { type: 'number', description: 'wait: milliseconds' }, timeout: { type: 'number', description: 'wait: max milliseconds' },
+      value: str('select: option value'), label: str('select: visible option text'), index: { type: 'number', description: 'select: option number from 0; or tab index' }, x: { type: 'number', description: 'click: x from a screenshot' }, y: { type: 'number', description: 'click: y from a screenshot' }, double: bool('click twice'), right: bool('right click'), ms: { type: 'number', description: 'wait: milliseconds' }, timeout: { type: 'number', description: 'wait: max milliseconds' }, new_tab: bool('open: keep the current page in another tab'),
     }, ['action']));
   }
   if (byName.has('generate_image')) {
@@ -665,6 +684,10 @@ export function createLocalToolkit({
     if (!def) {
       return { canonical: `mcp__ultron__${n || 'unknown'}`, input: args, known: false, error: `There is no Ultron tool "${n}". Tools: ${ultronList() || 'none'}.` };
     }
+    if (def.name.startsWith('browser_') && !browserActions.includes(def.name.slice('browser_'.length))) {
+      return { canonical: `mcp__ultron__${def.name}`, input: args, known: true, error: `${def.name} is not available for this model.` };
+    }
+    if (def.name === 'computer') return computerCall(args);
     if (IMAGE_TOOLS.has(def.name)) return imageCall(def, args);
     return registryCall(def, args);
   }
@@ -690,19 +713,161 @@ export function createLocalToolkit({
     return registryCall(def, wanted);
   }
 
+  // Forgiving computer arguments: small models send other action and field names. A name
+  // already accepted by a different computer schema (tests) is kept as it is.
+  const pointOf = (v) => {
+    if (Array.isArray(v)) return v.map(Number);
+    if (typeof v === 'string') {
+      const parts = v.trim().replace(/^[[(]|[\])]$/g, '').split(/[\s,]+/).filter(Boolean).map(Number);
+      if (parts.length && parts.every(Number.isFinite)) return parts;
+    }
+    return v;
+  };
+
+  function normalizeComputerStep(def, step) {
+    const src = step && typeof step === 'object' && !Array.isArray(step) ? step : {};
+    const props = def.inputSchema && typeof def.inputSchema === 'object' ? def.inputSchema : {};
+    let schemaJson = {};
+    try { schemaJson = rawJsonOf(def); } catch { schemaJson = {}; }
+    const allowed = Array.isArray(schemaJson.properties?.action?.enum) ? schemaJson.properties.action.enum : null;
+    const rawNorm = String(pick(src, 'action', 'operation', 'op') ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const volumeKey = {
+      volume_up: 'volumeup', volumeup: 'volumeup', increase_volume: 'volumeup', vol_up: 'volumeup', turn_up_volume: 'volumeup', louder: 'volumeup',
+      volume_down: 'volumedown', volumedown: 'volumedown', decrease_volume: 'volumedown', vol_down: 'volumedown', lower_volume: 'volumedown', quieter: 'volumedown',
+      mute: 'mute', unmute: 'mute', toggle_mute: 'mute', volume_mute: 'volumemute', volumemute: 'volumemute',
+      play_pause: 'mediaplaypause', media_play_pause: 'mediaplaypause', mediaplaypause: 'mediaplaypause', media_next: 'medianext', next_track: 'medianext',
+      media_prev: 'mediaprev', previous_track: 'mediaprev', media_stop: 'mediastop',
+    }[rawNorm] || '';
+    const alias = {
+      leftclick: 'left_click', rightclick: 'right_click', context_click: 'right_click', middleclick: 'middle_click',
+      doubleclick: 'double_click', tripleclick: 'triple_click',
+      drag: 'left_click_drag', drag_and_drop: 'left_click_drag', mouse_drag: 'left_click_drag',
+      press_key: 'key', key_press: 'key', hotkey: 'key', type_text: 'type', write_text: 'type', write: 'type', input_text: 'type',
+      focus: 'focus_window', switch_window: 'focus_window', activate_window: 'focus_window',
+      move: 'mouse_move', move_mouse: 'mouse_move', wait_for: 'wait', sleep: 'wait', pause: 'wait',
+      scroll_up: 'scroll', scroll_down: 'scroll', scroll_left: 'scroll', scroll_right: 'scroll', page_up: 'scroll', page_down: 'scroll',
+    }[rawNorm] || rawNorm;
+    let act = volumeKey ? 'key' : alias;
+    if (rawNorm === 'click') {
+      const hasTarget = pick(src, 'coordinate', 'coordinates', 'point', 'position', 'x', 'y', 'element', 'element_id', 'elementId', 'ref', 'id') !== undefined;
+      act = !hasTarget && pick(src, 'text', 'label', 'target') !== undefined ? 'click_text' : 'left_click';
+    }
+    if (allowed && !allowed.includes(act) && allowed.includes(rawNorm)) act = rawNorm;
+    const wanted = {};
+    for (const k of Object.keys(props)) if (src[k] !== undefined && src[k] !== null) wanted[k] = src[k];
+    if (act) wanted.action = act;
+    // window name fields
+    if (wanted.window === undefined) {
+      const w = pick(src, 'window', 'window_title', 'windowTitle', 'window_name', 'windowName', 'app', 'title', 'program', 'application', 'name');
+      if (w !== undefined && w !== '') wanted.window = w;
+    }
+    // element ids and refs
+    if (wanted.element === undefined) {
+      const e = pick(src, 'element', 'element_id', 'elementId', 'element_number', 'elementNumber', 'ref', 'id');
+      if (e !== undefined && e !== '') wanted.element = e;
+    }
+    // coordinates: coordinate / coordinates / point / x,y
+    if (wanted.coordinate === undefined) {
+      let c = pick(src, 'coordinate', 'coordinates', 'point', 'position');
+      if (c === undefined) {
+        const x = pick(src, 'x');
+        const y = pick(src, 'y');
+        if (x !== undefined && y !== undefined && x !== '' && y !== '' && Number.isFinite(Number(x)) && Number.isFinite(Number(y))) c = [Number(x), Number(y)];
+      }
+      if (c !== undefined) wanted.coordinate = pointOf(c);
+    }
+    if (act === 'left_click_drag') {
+      if (wanted.start_coordinate === undefined) {
+        const s = pick(src, 'start_coordinate', 'start', 'start_point', 'startPoint', 'from', 'from_coordinate');
+        if (s !== undefined) wanted.start_coordinate = pointOf(s);
+      }
+      if (wanted.coordinate === undefined) {
+        const e = pick(src, 'end', 'to', 'end_point', 'endPoint', 'target');
+        if (e !== undefined) wanted.coordinate = pointOf(e);
+      }
+    }
+    if (wanted.region === undefined) {
+      const r = pick(src, 'region', 'area', 'rect', 'bounds');
+      if (r !== undefined) wanted.region = pointOf(r);
+    }
+    // keyboard and text
+    if (act === 'key') {
+      const combo = volumeKey || pick(src, 'text', 'key', 'keys', 'combo', 'shortcut', 'shortcut_key');
+      if (combo !== undefined) wanted.text = Array.isArray(combo) ? combo.join('+') : String(combo);
+    }
+    if (act === 'type' && (wanted.text === undefined || wanted.text === '')) {
+      const t = pick(src, 'text', 'value', 'content', 'message', 'input', 'body');
+      if (t !== undefined) wanted.text = typeof t === 'string' ? t : String(t);
+    }
+    if (act === 'click_text' && (wanted.text === undefined || wanted.text === '')) {
+      const t = pick(src, 'text', 'label', 'target', 'query');
+      if (t !== undefined) wanted.text = String(t);
+    }
+    // scroll fields
+    if (act === 'scroll') {
+      const dirFromAlias = rawNorm === 'scroll_up' || rawNorm === 'page_up' ? 'up' : rawNorm === 'scroll_down' || rawNorm === 'page_down' ? 'down' : rawNorm === 'scroll_left' ? 'left' : rawNorm === 'scroll_right' ? 'right' : '';
+      const dir = pick(src, 'scroll_direction', 'direction', 'dir', 'orientation') ?? (dirFromAlias || undefined);
+      if (dir !== undefined) wanted.scroll_direction = String(dir).trim().toLowerCase();
+      const amt = pick(src, 'scroll_amount', 'amount', 'pixels', 'steps', 'notches', 'delta', 'distance');
+      if (amt !== undefined && wanted.scroll_amount === undefined) wanted.scroll_amount = amt;
+    }
+    // wait: seconds or ms become duration seconds
+    if (act === 'wait') {
+      if (wanted.duration === undefined) {
+        const secs = pick(src, 'duration', 'seconds', 'second', 'time', 'wait_seconds', 'waitSeconds');
+        const ms = pick(src, 'ms', 'milliseconds');
+        if (secs !== undefined) wanted.duration = secs;
+        else if (ms !== undefined && Number.isFinite(Number(ms))) wanted.duration = Number(ms) / 1000;
+      }
+    }
+    if (typeof wanted.button === 'string') wanted.button = wanted.button.trim().toLowerCase();
+    if (typeof wanted.scroll_direction === 'string') wanted.scroll_direction = wanted.scroll_direction.trim().toLowerCase();
+    if (typeof wanted.all === 'string') wanted.all = isTrue(wanted.all);
+    // A click can hold modifier keys.
+    if ((act === 'click_element' || act === 'click_text' || act === 'left_click' || act === 'right_click') && (wanted.text === undefined || wanted.text === '')) {
+      const mods = pick(src, 'modifiers', 'modifier', 'hold', 'keys');
+      if (mods !== undefined) wanted.text = Array.isArray(mods) ? mods.join('+') : String(mods);
+    }
+    // actions batch: normalize every step the same way
+    if (wanted.actions !== undefined) {
+      let list = wanted.actions;
+      if (typeof list === 'string') { const j = tryJson(list); if (Array.isArray(j)) list = j; }
+      if (Array.isArray(list)) wanted.actions = list.map((st) => normalizeComputerStep(def, st));
+    }
+    return wanted;
+  }
+
+  function computerCall(args) {
+    const raw = asArgs(args);
+    const wanted = normalizeComputerStep(computerDef, raw);
+    return registryCall(computerDef, wanted);
+  }
+
   function browserCall(args) {
     const rawAction = pick(args, 'action', 'operation', 'op') ?? '';
     const rawLower = String(rawAction).trim().toLowerCase().replace(/[\s-]+/g, '_');
-    // Small models use other verbs for a few browser actions.
-    const alias = {
-      goto: 'open', navigate: 'open', visit: 'open', open_url: 'open', open_page: 'open', load: 'open',
+    const isRefLike = (v) => /^\[?\s*(?:ref=)?(?:f\d+)?e\d+\s*\]?$/i.test(String(v ?? '').trim());
+    const selectorLike = (v) => /^(?:text=|role=|css=|xpath=|id=|data-testid=|[#.\[])/i.test(String(v ?? '').trim());
+    const urlArg = pick(args, 'url', 'href', 'link', 'address', 'site', 'website', 'webpage', 'page', 'query', 'q', 'search');
+    // open_tab with a URL is an open in a new tab; without one it is a blank new tab.
+    let alias = {
+      goto: 'open', navigate: 'open', visit: 'open', open_url: 'open', open_page: 'open', load: 'open', search: 'open',
       fill: 'type', enter_text: 'type', write: 'type', input: 'type',
       key: 'press', keys: 'press', press_key: 'press', keyboard: 'press', send_keys: 'press',
       get_text: 'read', content: 'read', snapshot: 'read', page_text: 'read',
       js: 'eval', javascript: 'eval', script: 'eval',
-      shot: 'screenshot', refresh: 'reload', go_back: 'back', back_page: 'back',
+      shot: 'screenshot', refresh: 'reload', reload_page: 'reload',
+      go_back: 'back', back_page: 'back', prev_page: 'back',
+      go_forward: 'forward', page_forward: 'forward', forward_page: 'forward', next_page: 'forward',
+      close_page: 'close', close_browser: 'close', close_tab: 'close_tab', tab_close: 'close_tab',
+      switch_tab: 'switch_tab', select_tab: 'switch_tab', tab_switch: 'switch_tab',
+      tabs: 'tabs', list_tabs: 'tabs', tab_list: 'tabs', get_tabs: 'tabs',
+      new_tab: 'new_tab', open_tab: 'new_tab', tab_new: 'new_tab',
+      double_click: 'click', right_click: 'click', context_click: 'click',
       wait_for: 'wait', get_console: 'console', logs: 'console',
     }[rawLower] || rawLower;
+    let forceNewTab = ['new_tab', 'open_tab', 'tab_new'].includes(rawLower);
+    if (forceNewTab && urlArg !== undefined && String(urlArg).trim() !== '') alias = 'open';
     const action = alias;
     if (!browserActions.includes(action)) {
       return { canonical: 'mcp__ultron__browser_read', input: args, known: false, error: `browser needs action, one of: ${browserActions.join(', ')}.` };
@@ -711,20 +876,43 @@ export function createLocalToolkit({
     const wanted = {};
     for (const k of Object.keys(def.inputSchema || {})) if (args[k] !== undefined && args[k] !== null) wanted[k] = args[k];
     // Small models use common synonyms for a few browser fields.
-    if (action === 'open' && wanted.url === undefined) {
-      const alt = pick(args, 'href', 'link', 'address', 'target', 'site', 'website', 'webpage', 'page');
-      if (alt !== undefined && 'url' in (def.inputSchema || {})) wanted.url = alt;
+    if (action === 'open') {
+      if (wanted.url === undefined) {
+        const alt = pick(args, 'href', 'link', 'address', 'target', 'site', 'website', 'webpage', 'page', 'query', 'q', 'search', 'text');
+        if (alt !== undefined && 'url' in (def.inputSchema || {})) wanted.url = alt;
+      }
+      if ('new_tab' in (def.inputSchema || {}) && wanted.new_tab === undefined) {
+        const nt = pick(args, 'new_tab', 'newTab', 'open_in_new_tab', 'openInNewTab', 'in_new_tab');
+        if (nt !== undefined) wanted.new_tab = isTrue(nt);
+        else if (forceNewTab) wanted.new_tab = true;
+      }
     }
-    if (action === 'click' && wanted.ref === undefined && 'ref' in (def.inputSchema || {})) {
-      const alt = pick(args, 'element', 'element_id', 'elementId');
-      if (alt !== undefined) wanted.ref = alt;
+    if (action === 'click') {
+      const forceRight = ['right_click', 'context_click'].includes(rawLower) || String(args.button ?? '').trim().toLowerCase() === 'right';
+      const forceDouble = rawLower === 'double_click' || [2, '2', 'double'].includes(args.click_count ?? args.clickCount ?? args.count ?? args.clicks);
+      if ('right' in (def.inputSchema || {}) && wanted.right === undefined) { if (forceRight) wanted.right = true; else if (args.button !== undefined) wanted.right = false; }
+      if ('double' in (def.inputSchema || {}) && wanted.double === undefined) { if (forceDouble) wanted.double = true; else if (args.click_count !== undefined || args.count !== undefined) wanted.double = false; }
+      if (wanted.ref === undefined && wanted.selector === undefined) {
+        const refAlt = pick(args, 'ref', 'ref_id', 'refId', 'target_ref', 'targetRef');
+        if (refAlt !== undefined && 'ref' in (def.inputSchema || {})) wanted.ref = String(refAlt);
+        if (wanted.ref === undefined) {
+          const el = pick(args, 'element', 'element_id', 'elementId', 'label', 'text', 'target');
+          if (el !== undefined) {
+            const s = String(el).trim();
+            if (isRefLike(s) && 'ref' in (def.inputSchema || {})) wanted.ref = s;
+            else if (selectorLike(s) && 'selector' in (def.inputSchema || {})) wanted.selector = s;
+            else if ('selector' in (def.inputSchema || {})) wanted.selector = `text=${s}`;
+            else if ('ref' in (def.inputSchema || {})) wanted.ref = s;
+          }
+        }
+      }
     }
     // select and hover: a target under another name is a ref (e7) or a CSS selector.
     if ((action === 'select' || action === 'hover') && wanted.ref === undefined && wanted.selector === undefined) {
       const alt = pick(args, 'target', 'element', 'element_id', 'elementId');
       if (alt !== undefined) {
         const s = String(alt).trim();
-        if (/^(?:\[?ref=)?e\d+\]?$/i.test(s) && 'ref' in (def.inputSchema || {})) wanted.ref = s;
+        if (isRefLike(s) && 'ref' in (def.inputSchema || {})) wanted.ref = s;
         else if ('selector' in (def.inputSchema || {})) wanted.selector = s;
       }
     }
@@ -743,8 +931,24 @@ export function createLocalToolkit({
         }
       }
     }
+    // read: mode is lowercase; format/plain/text_only mean plain text.
+    if (action === 'read' && 'mode' in (def.inputSchema || {})) {
+      let mode = pick(args, 'mode', 'format', 'kind');
+      if (mode === undefined) {
+        const plain = pick(args, 'plain', 'plain_text', 'plainText', 'text_only', 'textOnly');
+        if (plain !== undefined) mode = isTrue(plain) ? 'text' : 'ai';
+      }
+      if (mode !== undefined) {
+        const m = String(mode).trim().toLowerCase().replace(/[\s-]+/g, '_');
+        wanted.mode = ['text', 'plain', 'plain_text', 'text_only', 'raw'].includes(m) ? 'text' : 'ai';
+      }
+    }
     // wait: selector, text or ms under common other names.
     if (action === 'wait') {
+      if (wanted.selector === undefined) {
+        const alt = pick(args, 'for_selector', 'forSelector', 'wait_for_selector', 'waitForSelector', 'target');
+        if (alt !== undefined && 'selector' in (def.inputSchema || {})) wanted.selector = alt;
+      }
       if (wanted.text === undefined) {
         const alt = pick(args, 'for_text', 'forText', 'wait_for_text', 'waitForText', 'contains');
         if (alt !== undefined && 'text' in (def.inputSchema || {})) wanted.text = alt;
@@ -763,6 +967,23 @@ export function createLocalToolkit({
         const alt = pick(args, 'value', 'query', 'input', 'content');
         if (alt !== undefined && 'text' in (def.inputSchema || {})) wanted.text = alt;
       }
+      if (wanted.ref === undefined) {
+        const refAlt = pick(args, 'ref_id', 'refId', 'element', 'element_id', 'elementId', 'target_ref', 'targetRef');
+        if (refAlt !== undefined && 'ref' in (def.inputSchema || {})) {
+          const s = String(refAlt).trim();
+          if (isRefLike(s) || args.element === refAlt) wanted.ref = s;
+          else if ('selector' in (def.inputSchema || {}) && wanted.selector === undefined) wanted.selector = s;
+        }
+      }
+      if (wanted.selector === undefined) {
+        const selAlt = pick(args, 'field', 'target', 'css', 'input_selector');
+        if (selAlt !== undefined && typeof selAlt === 'string' && 'selector' in (def.inputSchema || {})) wanted.selector = selAlt;
+        else if (args.input !== undefined && typeof args.input === 'string' && wanted.text === undefined && 'selector' in (def.inputSchema || {})) wanted.selector = args.input;
+      }
+      if (wanted.clear === undefined) {
+        const clr = pick(args, 'clear_first', 'clearFirst', 'replace', 'overwrite');
+        if (clr !== undefined && 'clear' in (def.inputSchema || {})) wanted.clear = isTrue(clr);
+      }
       if (wanted.submit === undefined) {
         const enter = pick(args, 'enter', 'press_enter', 'pressEnter');
         if (enter !== undefined && 'submit' in (def.inputSchema || {})) wanted.submit = enter;
@@ -771,6 +992,36 @@ export function createLocalToolkit({
     if (action === 'press' && wanted.keys === undefined && 'keys' in (def.inputSchema || {})) {
       const alt = pick(args, 'key', 'keys', 'combo', 'shortcut', 'text', 'value');
       if (alt !== undefined) wanted.keys = Array.isArray(alt) ? alt.join('+') : String(alt);
+    }
+    if (action === 'scroll') {
+      const rawDir = pick(args, 'direction', 'dir', 'scroll_direction', 'orientation');
+      const dir = (rawDir !== undefined ? String(rawDir).trim().toLowerCase() : '') || (rawLower === 'scroll_up' || rawLower === 'page_up' ? 'up' : rawLower === 'scroll_down' || rawLower === 'page_down' ? 'down' : rawLower === 'scroll_left' ? 'left' : rawLower === 'scroll_right' ? 'right' : '');
+      const magRaw = pick(args, 'amount', 'pixels', 'steps', 'delta', 'distance', 'scroll_amount');
+      const mag = magRaw !== undefined && Number.isFinite(Number(magRaw)) ? Math.abs(Number(magRaw)) : 600;
+      if (dir && ['up', 'down', 'left', 'right'].includes(dir)) {
+        if (dir === 'up' || dir === 'down') { wanted.dy = dir === 'up' ? -mag : mag; delete wanted.dx; }
+        else { wanted.dx = dir === 'left' ? -mag : mag; delete wanted.dy; }
+      }
+      if (wanted.dy === undefined && args.deltaY !== undefined) wanted.dy = Number(args.deltaY);
+      if (wanted.dx === undefined && args.deltaX !== undefined) wanted.dx = Number(args.deltaX);
+      if (wanted.x === undefined || wanted.y === undefined) {
+        const pt = pointOf(pick(args, 'coordinates', 'coordinate', 'point'));
+        if (Array.isArray(pt) && pt.length === 2) { if (wanted.x === undefined) wanted.x = pt[0]; if (wanted.y === undefined) wanted.y = pt[1]; }
+      }
+      if (wanted.x === undefined && args.scroll_x !== undefined && Number.isFinite(Number(args.scroll_x))) wanted.x = Number(args.scroll_x);
+      if (wanted.y === undefined && args.scroll_y !== undefined && Number.isFinite(Number(args.scroll_y))) wanted.y = Number(args.scroll_y);
+    }
+    if (action === 'eval' && wanted.expression === undefined && 'expression' in (def.inputSchema || {})) {
+      const alt = pick(args, 'code', 'script', 'js', 'javascript', 'source', 'statement', 'expression');
+      if (alt !== undefined) wanted.expression = String(alt);
+    }
+    if (action === 'console' && wanted.all === undefined && 'all' in (def.inputSchema || {})) {
+      const alt = pick(args, 'include_all', 'includeAll', 'all_logs', 'allLogs', 'everything');
+      if (alt !== undefined) wanted.all = isTrue(alt);
+    }
+    if ((action === 'close_tab' || action === 'switch_tab' || action === 'new_tab') && wanted.index === undefined && 'index' in (def.inputSchema || {})) {
+      const idx = pick(args, 'index', 'tab', 'tab_index', 'tabIndex', 'number', 'id');
+      if (idx !== undefined) wanted.index = idx;
     }
     if (def.name === 'browser_nav') wanted.action = action;
     return registryCall(def, wanted);
@@ -858,7 +1109,7 @@ export function createLocalToolkit({
       }
       case 'computer':
         if (!computerDef) break;
-        return registryCall(computerDef, args);
+        return computerCall(args);
       case 'browser':
         if (!browserActions.length) break;
         return browserCall(args);

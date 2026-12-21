@@ -126,6 +126,29 @@ test('parseBingResults reads organic results, decodes tracker links and entities
   assert.deepEqual(parseBingResults(null), []);
 });
 
+test('parseBingResults reads protocol-relative and root-relative Bing tracker links', () => {
+  const enc = (u) => Buffer.from(u, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const target = 'https://example.com/real page';
+  const html = `<ol>
+  <li class="b_algo"><h2><a href="//www.bing.com/ck/a?!&&p=x&u=a1${enc(target)}">One</a></h2><p>First result.</p></li>
+  <li class="b_algo"><h2><a href="/ck/a?!&&p=y&u=a1${enc('https://example.org/two')}">Two</a></h2><p>Second result.</p></li>
+  <li class="b_algo"><h2><a href="/relative/link">Relative</a></h2><p>Skip.</p></li>
+  </ol>`;
+  const out = parseBingResults(html);
+  assert.deepEqual(out.map((r) => r.url), ['https://example.com/real%20page', 'https://example.org/two']);
+});
+
+test('parseBingResults clips long titles and snippets without splitting an emoji', () => {
+  const title = `${'😀'.repeat(80)} END`;
+  const snippet = `${'🎬'.repeat(500)} END`;
+  const html = `<ol><li class="b_algo"><h2><a href="https://example.com/x">${title}</a></h2><p>${snippet}</p></li></ol>`;
+  const out = parseBingResults(html);
+  assert.equal(out.length, 1);
+  assert.equal(/[\uD800-\uDBFF]$/.test(out[0].title), false, 'title does not end on a lone high surrogate');
+  assert.equal(/[\uD800-\uDFFF]/.test(out[0].snippet), true, 'astral emoji pairs are kept intact');
+  assert.equal(/[\uD800-\uDBFF]$/.test(out[0].snippet), false, 'snippet does not end on a lone high surrogate');
+});
+
 test('parseDuckDuckGoResults unwraps redirect links, reads snippets and skips unsafe or duplicate links', () => {
   const out = parseDuckDuckGoResults(DDG_HTML);
   assert.equal(out.length, 2);

@@ -16,6 +16,30 @@ const isTimeoutError = (e) => e?.name === 'TimeoutError' || /timeout|timed out/i
 // "e12", "[ref=e12]" or "ref=e12" -> "e12" (frames give refs like "f1e3").
 const refId = (ref) => String(ref ?? '').trim().replace(/^\[?\s*(ref\s*=\s*)?/i, '').replace(/\s*\]$/, '');
 
+// Playwright key names for the short names small models write (space, ctrl+c, esc).
+const KEY_ALIASES = {
+  space: 'Space', spacebar: 'Space', esc: 'Escape', escape: 'Escape', enter: 'Enter', return: 'Enter',
+  tab: 'Tab', backspace: 'Backspace', back_space: 'Backspace', del: 'Delete', delete: 'Delete',
+  insert: 'Insert', ins: 'Insert', home: 'Home', end: 'End', pageup: 'PageUp', page_up: 'PageUp',
+  pagedown: 'PageDown', page_down: 'PageDown', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
+  arrowup: 'ArrowUp', arrowdown: 'ArrowDown', arrowleft: 'ArrowLeft', arrowright: 'ArrowRight',
+  ctrl: 'Control', control: 'Control', alt: 'Alt', option: 'Alt', shift: 'Shift',
+  meta: 'Meta', cmd: 'Meta', command: 'Meta', win: 'Meta', windows: 'Meta', super: 'Meta',
+};
+export function normalizeKeyCombo(keys) {
+  const raw = String(keys ?? '').trim();
+  if (!raw) return raw;
+  return raw.split('+').map((part) => {
+    const k = part.trim();
+    if (!k) return '';
+    const lower = k.toLowerCase();
+    if (Object.hasOwn(KEY_ALIASES, lower)) return KEY_ALIASES[lower];
+    const fn = /^f([1-9]|1[0-2])$/.exec(lower);
+    if (fn) return `F${fn[1]}`;
+    return k;
+  }).filter(Boolean).join('+');
+}
+
 // At most cap characters, ending on a whole line when one fits.
 export function cutAtLine(text, cap) {
   const s = String(text ?? '');
@@ -52,6 +76,8 @@ export function normalizeUrl(input, { cwd = process.cwd(), exists = existsSync }
       // a path the OS rejects is not a local file
     }
   }
+  // Free text (with spaces) or a bare word with no dot is a web search, not a host name.
+  if (/\s/.test(s) || !/[./]/.test(s)) return `https://www.bing.com/search?q=${encodeURIComponent(s)}`;
   return `https://${s}`;
 }
 
@@ -115,9 +141,9 @@ async function settleContent(page) {
     let p;
     try {
       p = await page.evaluate(() => {
-        const body = document.body;
-        const text = body ? String(body.innerText || '').trim() : '';
-        return { text, count: text.length + (body ? body.getElementsByTagName('*').length : 0), loaded: document.readyState === 'complete' };
+        const root = document.documentElement;
+        const text = root ? String(root.innerText || '').trim() : '';
+        return { text, count: text.length + (root ? root.getElementsByTagName('*').length : 0), loaded: document.readyState === 'complete' };
       });
     } catch {
       break; // the page closed or started another navigation
@@ -153,6 +179,8 @@ export class UltronBrowser {
     this.seenProblems = 0; // errors and warnings up to this number were already handed to Ultron
     this.seenAll = 0; // every message up to this number was already handed to Ultron
     this.viewers = new Set();
+    this.hooked = new WeakSet();
+    this.lastDialog = null;
     this.cdp = null;
     this.queue = Promise.resolve();
     this.rev = 0;
@@ -237,12 +265,26 @@ export class UltronBrowser {
   async #adopt(page) {
     this.page = page;
     this.#invalidate();
-    page.on('console', (m) => this.#note(m.type(), m.text()));
-    page.on('pageerror', (e) => this.#note('pageerror', e.message));
-    page.on('framenavigated', (f) => { if (f === page.mainFrame()) { this.#invalidate(); this.#emitState(); } });
-    page.on('domcontentloaded', () => this.#invalidate());
-    page.on('load', () => this.#invalidate());
-    page.on('close', () => { if (this.page === page) { this.page = this.context?.pages().at(-1) || null; this.#invalidate(); this.#emitState(); } });
+    if (!this.hooked.has(page)) {
+      this.hooked.add(page);
+      page.on('console', (m) => this.#note(m.type(), m.text()));
+      page.on('pageerror', (e) => this.#note('pageerror', e.message));
+      page.on('dialog', (d) => {
+        const info = { type: d.type(), message: d.message(), accepted: true };
+        this.lastDialog = info;
+        d.accept().catch(() => { info.accepted = false; });
+      });
+      page.on('framenavigated', (f) => { if (f === page.mainFrame()) { this.#invalidate(); this.#emitState(); } });
+      page.on('domcontentloaded', () => this.#invalidate());
+      page.on('load', () => this.#invalidate());
+      page.on('close', () => {
+        if (this.page === page) {
+          this.page = this.context?.pages().at(-1) || null;
+          this.#invalidate();
+          this.#emitState();
+        }
+      });
+    }
     if (this.viewers.size) await this.#startScreencast();
     this.#emitState();
   }
@@ -259,13 +301,88 @@ export class UltronBrowser {
     return this.onState({ open: true, url: this.page.url(), title });
   }
 
-  async state() {
-    if (!this.isOpen) return { open: false };
-    return { open: true, url: this.page.url(), title: await this.page.title().catch(() => '') };
+  async #tabsNow() {
+    if (!this.isOpen) return [];
+    const pages = this.context?.pages() || [];
+    const out = [];
+    for (let i = 0; i < pages.length; i += 1) {
+      const p = pages[i];
+      let title = '';
+      try { title = await p.title(); } catch { /* page closing */ }
+      out.push({ index: i, url: p.url(), title, active: p === this.page });
+    }
+    return out;
   }
 
-  open(url) {
-    return this.#serial(() => this.#openNow(url));
+  async state() {
+    if (!this.isOpen) return { open: false };
+    const dialog = this.lastDialog;
+    this.lastDialog = null;
+    return {
+      open: true,
+      url: this.page.url(),
+      title: await this.page.title().catch(() => ''),
+      tabs: await this.#tabsNow(),
+      ...(dialog ? { dialog } : {}),
+    };
+  }
+
+  tabs() {
+    return this.#serial(async () => {
+      await this.ensure();
+      return this.state();
+    });
+  }
+
+  open(url, { newTab = false } = {}) {
+    return this.#serial(() => (newTab ? this.#newTabNow(url) : this.#openNow(url)));
+  }
+
+  newTab(url) {
+    return this.#serial(() => this.#newTabNow(url));
+  }
+
+  async #newTabNow(url) {
+    await this.ensure();
+    const page = await this.context.newPage();
+    await this.#adopt(page);
+    if (url !== undefined && url !== null && String(url).trim() !== '') return this.#openNow(url);
+    await settle(this.page);
+    return this.state();
+  }
+
+  switchTab(index) {
+    return this.#serial(async () => {
+      await this.ensure();
+      const pages = this.context?.pages() || [];
+      const n = index === undefined || index === null || index === '' ? pages.indexOf(this.page) : Number(index);
+      if (!Number.isInteger(n) || n < 0 || n >= pages.length) throw new Error(`No tab ${index}. Open tabs: ${pages.length} (0 to ${Math.max(0, pages.length - 1)}).`);
+      const target = pages[n];
+      if (!target || target.isClosed()) throw new Error(`Tab ${n} is already closed.`);
+      await target.bringToFront().catch(() => {});
+      await this.#adopt(target);
+      this.#invalidate();
+      return this.state();
+    });
+  }
+
+  closeTab(index) {
+    return this.#serial(async () => {
+      await this.ensure();
+      const pages = (this.context?.pages() || []).filter((p) => !p.isClosed());
+      const n = index === undefined || index === null || index === '' ? pages.indexOf(this.page) : Number(index);
+      if (!Number.isInteger(n) || n < 0 || n >= pages.length) throw new Error(`No tab ${index}. Open tabs: ${pages.length} (0 to ${Math.max(0, pages.length - 1)}).`);
+      if (pages.length === 1) {
+        await this.#closeNow();
+        return { open: false, browserClosed: true };
+      }
+      const target = pages[n];
+      await target.close();
+      const left = (this.context?.pages() || []).filter((p) => !p.isClosed());
+      if (this.page === target || this.page?.isClosed()) this.#adopt(left.at(-1) || left[0]);
+      this.#invalidate();
+      return this.state();
+    });
   }
 
   async #openNow(url) {
@@ -296,24 +413,57 @@ export class UltronBrowser {
       return loc;
     }
     if (!selector) return null;
-    let loc;
+    let all;
+    let total = 0;
     try {
-      loc = this.page.locator(selector).first();
-      if (!(await loc.count())) throw new Error(`No element matches selector "${selector}" on the page now`);
+      all = this.page.locator(selector);
+      total = await all.count();
     } catch (e) {
-      if (/^No element matches selector/.test(e?.message || '')) throw e;
       throw new Error(`Bad selector "${selector}": ${String(e?.message || e).split('\n')[0]}`);
     }
-    return loc;
+    if (!total) throw new Error(`No element matches selector "${selector}" on the page now`);
+    const n = Math.min(total, 25);
+    for (let i = 0; i < n; i += 1) {
+      const loc = all.nth(i);
+      if (await loc.isVisible().catch(() => false)) return loc;
+    }
+    throw new Error(`No visible element matches selector "${selector}" on the page now`);
+  }
+
+  // A cheap page fingerprint used to wait for a click or submit to change the page.
+  async #fingerprint() {
+    return this.page.evaluate(() => {
+      const root = document.documentElement;
+      const text = root ? String(root.innerText || '') : '';
+      return `${location.href}|${document.title}|${text.length}|${text.slice(0, 240)}`;
+    }).catch(() => '');
+  }
+
+  // Wait up to 2.5 s for a click or Enter to change the URL, title or text, then let a
+  // script-built page finish drawing. A click with no change returns after the bounded wait.
+  async #afterAction(before) {
+    const started = Date.now();
+    let changed = false;
+    while (Date.now() - started < 2500) {
+      const now = await this.#fingerprint();
+      if (now && before && now !== before) {
+        changed = true;
+        break;
+      }
+      await delay(100);
+    }
+    if (changed) await settleContent(this.page);
   }
 
   async #clickNow({ ref, selector, x, y, button = 'left', clickCount = 1 } = {}) {
     await this.ensure();
     const loc = await this.#target({ ref, selector });
     this.#invalidate();
+    const before = await this.#fingerprint();
     if (loc) await loc.click({ button, clickCount, timeout: 15000 });
     else if (Number.isFinite(x) && Number.isFinite(y)) await this.page.mouse.click(x, y, { button, clickCount });
     else throw new Error('Give a ref or selector, or x and y from the latest browser screenshot');
+    await this.#afterAction(before);
     await settle(this.page);
     this.#invalidate();
     return this.state();
@@ -384,34 +534,62 @@ export class UltronBrowser {
     }).catch(() => false);
   }
 
-  // The field browser type should use. Refs stay strict (a stale one fails at once);
-  // a bad selector, a selector that is not a text field, or missing focus falls back to
-  // the page's visible text field.
+  // The field browser type should use. An explicit ref must be an editable field: a
+  // button or link is never clicked by type. A missing selector or a visible non-field
+  // falls back to the page's text field with a warning; a hidden match is an error.
   async #typeTarget({ ref, selector }) {
-    if (ref) return this.#target({ ref });
-    if (selector) {
-      let found = false;
-      try {
-        const loc = this.page.locator(selector).first();
-        await loc.waitFor({ state: 'visible', timeout: 1200 });
-        found = true;
-        if (await this.#isEditable(loc)) return loc;
-      } catch {
-        // selector was not found: fall through to the page text field below
+    const id = ref ? refId(ref) : '';
+    const describe = (el) => {
+      if (!el) return { tag: '', editable: false };
+      const tag = String(el.tagName || '').toLowerCase();
+      let editable = false;
+      if (el.isContentEditable) editable = true;
+      else if (tag === 'textarea') editable = !el.readOnly && !el.disabled;
+      else if (tag === 'input') {
+        const type = String(el.getAttribute('type') || 'text').toLowerCase();
+        const bad = ['hidden', 'button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'range', 'color'];
+        editable = !bad.includes(type) && !el.readOnly && !el.disabled;
       }
-      const field = await this.#findEditable();
-      if (field) {
-        this.log(`browser type: selector "${selector}" ${found ? 'is not a text field' : 'not found'}; used the page text field instead`);
-        return field;
-      }
-      if (found) throw new Error(`Selector "${selector}" is not a text field, and the page has no text field to type into`);
-      throw new Error(`No element matches selector "${selector}" on the page now, and the page has no text field to type into`);
+      return { tag, editable };
+    };
+    if (ref) {
+      const loc = await this.#target({ ref });
+      const info = await loc.evaluate(describe).catch(() => ({ tag: '', editable: false }));
+      if (!info.editable) throw new Error(`Element [ref=${id}] is a <${info.tag || 'unknown'}> or read-only, not a text field. Use browser_click for buttons and links, or browser_select for dropdowns.`);
+      return { loc };
     }
-    if (await this.#activeEditable()) return null;
+    if (selector) {
+      let all;
+      let total = 0;
+      try {
+        all = this.page.locator(selector);
+        total = await all.count();
+      } catch (e) {
+        throw new Error(`Bad selector "${selector}": ${String(e?.message || e).split('\n')[0]}`);
+      }
+      if (!total) {
+        const field = await this.#findEditable();
+        if (field) return { loc: field, warning: `Selector "${selector}" was not found; typed into the page text field instead.` };
+        throw new Error(`No element matches selector "${selector}" on the page now, and the page has no text field to type into`);
+      }
+      let visible = null;
+      const n = Math.min(total, 25);
+      for (let i = 0; i < n; i += 1) {
+        const cand = all.nth(i);
+        if (await cand.isVisible().catch(() => false)) { visible = cand; break; }
+      }
+      if (!visible) throw new Error(`Selector "${selector}" matches a hidden element, not a visible text field.`);
+      const info = await visible.evaluate(describe).catch(() => ({ tag: '', editable: false }));
+      if (info.editable) return { loc: visible };
+      const field = await this.#findEditable();
+      if (field) return { loc: field, warning: `Selector "${selector}" is a <${info.tag || 'element'}>, not a text field; typed into the page text field instead.` };
+      throw new Error(`Selector "${selector}" is not a text field, and the page has no text field to type into`);
+    }
+    if (await this.#activeEditable()) return { loc: null };
     const field = await this.#findEditable();
     if (field) {
       this.log('browser type: focused the page text field');
-      return field;
+      return { loc: field };
     }
     throw new Error('No text field is focused. Read the page and pass ref or selector.');
   }
@@ -419,39 +597,46 @@ export class UltronBrowser {
   async #typeNow({ text, ref, selector, submit = false, clear = false } = {}) {
     await this.ensure();
     const value = String(text ?? '');
-    const loc = await this.#typeTarget({ ref, selector });
+    const picked = await this.#typeTarget({ ref, selector });
+    const loc = picked.loc;
+    const warning = picked.warning || '';
     this.#invalidate();
     if (loc) {
-      const editable = await this.#isEditable(loc);
-      if (!editable) {
-        // Not a text field: keep the old click-and-type behavior rather than filling it.
-        await loc.click({ timeout: 15000 });
-        await this.page.keyboard.type(value, { delay: 8 });
-      } else {
-        let filled = false;
-        try {
-          const tag = await loc.evaluate((el) => (el.isContentEditable ? 'contenteditable' : el.tagName)).catch(() => '');
-          if (tag === 'contenteditable') {
-            if (clear) await loc.fill('', { timeout: 15000 });
-            await loc.click({ timeout: 15000 });
-            if (clear) await this.page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
-            await this.page.keyboard.type(value, { delay: 8 });
-          } else {
-            // fill sets the value in one go (good for React and Google inputs). With
-            // clear:false, text adds to what is already in the field, as typing did.
-            const current = clear ? '' : await loc.inputValue({ timeout: 2000 }).catch(() => '');
-            if (clear) await loc.fill('', { timeout: 15000 });
-            await loc.fill(current + value, { timeout: 15000 });
-          }
-          filled = true;
-        } catch {
-          filled = false;
-        }
-        if (!filled) {
+      let filled = false;
+      try {
+        const tag = await loc.evaluate((el) => (el.isContentEditable ? 'contenteditable' : el.tagName)).catch(() => '');
+        if (tag === 'contenteditable') {
+          if (clear) await loc.fill('', { timeout: 15000 });
           await loc.click({ timeout: 15000 });
           if (clear) await this.page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+          else {
+            // Append at the end of the rich field, not at the clicked middle.
+            await loc.evaluate((el) => {
+              el.focus();
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              range.collapse(false);
+              const sel = window.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }).catch(() => {});
+          }
           await this.page.keyboard.type(value, { delay: 8 });
+        } else {
+          // fill sets the value in one go (good for React and Google inputs). With
+          // clear:false, text adds to what is already in the field, as typing did.
+          const current = clear ? '' : await loc.inputValue({ timeout: 2000 }).catch(() => '');
+          if (clear) await loc.fill('', { timeout: 15000 });
+          await loc.fill(current + value, { timeout: 15000 });
         }
+        filled = true;
+      } catch {
+        filled = false;
+      }
+      if (!filled) {
+        await loc.click({ timeout: 15000 });
+        if (clear) await this.page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+        await this.page.keyboard.type(value, { delay: 8 });
       }
     } else {
       // Focus is already in a text field: keep the old behavior (typing at the caret).
@@ -459,19 +644,14 @@ export class UltronBrowser {
       await this.page.keyboard.type(value, { delay: 8 });
     }
     if (submit) {
-      const before = this.page.url();
+      const before = await this.#fingerprint();
       if (loc) await loc.press('Enter', { timeout: 5000 }).catch(() => this.page.keyboard.press('Enter'));
       else await this.page.keyboard.press('Enter');
-      // A search box usually navigates; a form may update the page in place. Wait a
-      // moment for a URL change, then let the page settle either way.
-      await Promise.race([
-        this.page.waitForURL((u) => String(u) !== before, { timeout: 4000 }).catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 600)),
-      ]);
+      await this.#afterAction(before);
     }
     await settle(this.page);
     this.#invalidate();
-    return this.state();
+    return { ...(await this.state()), ...(warning ? { warning } : {}) };
   }
 
   select(args) {
@@ -606,7 +786,9 @@ export class UltronBrowser {
   async #pressNow(keys) {
     await this.ensure();
     this.#invalidate();
-    await this.page.keyboard.press(String(keys));
+    const combo = normalizeKeyCombo(keys);
+    if (!combo) throw new Error('Give a key or key combo, like Space, Enter or Control+A');
+    await this.page.keyboard.press(combo);
     await settle(this.page);
     this.#invalidate();
     return this.state();
@@ -616,14 +798,50 @@ export class UltronBrowser {
     return this.#serial(() => this.#scrollNow(args));
   }
 
+  async #scrollPos(x, y) {
+    return this.page.evaluate(({ px, py }) => {
+      const scrollable = (node) => {
+        let el = node;
+        while (el && el !== document.body && el !== document.documentElement) {
+          const st = getComputedStyle(el);
+          const oy = /(auto|scroll)/.test(st.overflowY);
+          const ox = /(auto|scroll)/.test(st.overflowX);
+          if ((oy && el.scrollHeight > el.clientHeight) || (ox && el.scrollWidth > el.clientWidth)) return el;
+          el = el.parentElement;
+        }
+        return document.scrollingElement || document.documentElement;
+      };
+      let target = document.scrollingElement || document.documentElement;
+      if (Number.isFinite(px) && Number.isFinite(py)) {
+        const hit = document.elementFromPoint(px, py);
+        if (hit) target = scrollable(hit);
+      }
+      return { x: Math.round(window.scrollX), y: Math.round(window.scrollY), tx: Math.round(target ? target.scrollLeft : 0), ty: Math.round(target ? target.scrollTop : 0) };
+    }, { px: x, py: y }).catch(() => null);
+  }
+
   async #scrollNow({ dx = 0, dy = 600, x, y } = {}) {
     await this.ensure();
     this.#invalidate();
+    const before = await this.#scrollPos(x, y);
     if (Number.isFinite(x) && Number.isFinite(y)) await this.page.mouse.move(x, y);
     await this.page.mouse.wheel(dx, dy);
-    await new Promise((r) => setTimeout(r, 250));
+    let after = before;
+    let moved = false;
+    const started = Date.now();
+    // A scroll can land a moment late: poll briefly until the position changes.
+    while (Date.now() - started < 450) {
+      await delay(60);
+      after = await this.#scrollPos(x, y);
+      if (before && after && (after.x !== before.x || after.y !== before.y || after.tx !== before.tx || after.ty !== before.ty)) {
+        moved = true;
+        break;
+      }
+    }
+    if (!before || !after) moved = true; // cannot measure: do not claim it failed
+    await settle(this.page);
     this.#invalidate();
-    return this.state();
+    return { ...(await this.state()), scrolled: moved };
   }
 
   screenshot() {
@@ -723,13 +941,52 @@ export class UltronBrowser {
     return this.#serial(() => this.#backNow());
   }
 
-  async #backNow() { await this.ensure(); this.#invalidate(); await this.page.goBack({ timeout: 15000 }).catch(() => {}); await settleContent(this.page); this.#invalidate(); return this.state(); }
+  async #backNow() {
+    await this.ensure();
+    this.#invalidate();
+    const here = this.page.url();
+    let r;
+    try {
+      r = await this.page.goBack({ timeout: 15000 });
+    } catch (e) {
+      throw new Error(`Could not go back: ${String(e?.message || e).split('\n')[0]}`);
+    }
+    // The first about:blank entry is not a page the user visited: stay where we are.
+    // Some engines report no response for that step, so trust the page URL too.
+    if (this.page.url() === 'about:blank') {
+      await this.page.goForward({ timeout: 15000 }).catch(() => {});
+      // Some engines drop the forward entry after a file URL: go back to the page directly.
+      if (this.page.url() === 'about:blank' && here && here !== 'about:blank') {
+        await this.page.goto(here, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      }
+      await settleContent(this.page);
+      this.#invalidate();
+      return { ...(await this.state()), moved: false };
+    }
+    if (!r) return { ...(await this.state()), moved: false };
+    await settleContent(this.page);
+    this.#invalidate();
+    return { ...(await this.state()), moved: true };
+  }
 
   forward() {
     return this.#serial(() => this.#forwardNow());
   }
 
-  async #forwardNow() { await this.ensure(); this.#invalidate(); await this.page.goForward({ timeout: 15000 }).catch(() => {}); await settleContent(this.page); this.#invalidate(); return this.state(); }
+  async #forwardNow() {
+    await this.ensure();
+    this.#invalidate();
+    let r;
+    try {
+      r = await this.page.goForward({ timeout: 15000 });
+    } catch (e) {
+      throw new Error(`Could not go forward: ${String(e?.message || e).split('\n')[0]}`);
+    }
+    if (!r) return { ...(await this.state()), moved: false };
+    await settleContent(this.page);
+    this.#invalidate();
+    return { ...(await this.state()), moved: true };
+  }
 
   reload() {
     return this.#serial(() => this.#reloadNow());
@@ -755,7 +1012,7 @@ export class UltronBrowser {
     try {
       if (ev.kind === 'click') await this.page.mouse.click(Number(ev.x), Number(ev.y), { button: ev.button === 'right' ? 'right' : 'left' });
       else if (ev.kind === 'wheel') await this.page.mouse.wheel(Number(ev.dx) || 0, Number(ev.dy) || 0);
-      else if (ev.kind === 'key') await this.page.keyboard.press(String(ev.key));
+      else if (ev.kind === 'key') await this.page.keyboard.press(normalizeKeyCombo(ev.key));
       else if (ev.kind === 'text') await this.page.keyboard.type(String(ev.text));
     } finally {
       this.#invalidate();
@@ -808,11 +1065,23 @@ export class UltronBrowser {
   async #closeNow() {
     const ctx = this.context;
     this.#invalidate();
+    if (ctx) {
+      try {
+        await ctx.close();
+      } catch (e) {
+        throw new Error(`Could not close the browser: ${String(e?.message || e).split('\n')[0]}`);
+      }
+    }
     this.context = null;
     this.page = null;
     this.cdp = null;
     this.lastFrame = null;
-    if (ctx) await ctx.close().catch(() => {});
+    // A new browser starts with a clean console and no leftover notices.
+    this.console = [];
+    this.consoleSeq = 0;
+    this.seenProblems = 0;
+    this.seenAll = 0;
+    this.lastDialog = null;
     this.onState({ open: false });
   }
 }

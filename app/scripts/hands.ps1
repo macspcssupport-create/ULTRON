@@ -355,6 +355,55 @@ public static class UltronHands
         }
     }
 
+    // The ULTRON strip window has the exact title ULTRON. Looking at the screen must skip it,
+    // or the strip itself becomes the "window in front" and hides what sir is working on.
+    public static bool IsUltronStrip(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return false;
+        string t = Title(h).Trim();
+        return string.Equals(t, "ULTRON", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // An open context menu: a visible popup window of class #32768, above the app it belongs to.
+    public static IntPtr PopupMenu()
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h, IntPtr unused)
+        {
+            if (!IsWindowVisible(h) || Cloaked(h)) return true;
+            if (ClassOf(h) != "#32768") return true;
+            RECT r = Bounds(h);
+            if (r.Right - r.Left > 1 && r.Bottom - r.Top > 1) { found = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    // The window sir is working in: an open context menu first, else the foreground window,
+    // skipping ULTRON's own strip (then the topmost normal window below it, in Z order).
+    public static IntPtr WorkForeground()
+    {
+        IntPtr menu = PopupMenu();
+        if (menu != IntPtr.Zero) return menu;
+        IntPtr fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero && !IsUltronStrip(fg)) return fg;
+        IntPtr best = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h, IntPtr unused)
+        {
+            if (!IsWindowVisible(h) || IsIconic(h) || Cloaked(h)) return true;
+            if (IsUltronStrip(h)) return true;
+            if ((GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
+            string cls = ClassOf(h);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Windows.UI.Core.CoreWindow") return true;
+            if (Title(h).Trim().Length == 0) return true;
+            RECT r = Bounds(h);
+            if (r.Right - r.Left <= 1 || r.Bottom - r.Top <= 1) return true;
+            best = h;
+            return false;
+        }, IntPtr.Zero);
+        return best;
+    }
+
     // The given rectangle on the desktop, or the window in front, or the primary screen.
     static int[] Area(int left, int top, int width, int height)
     {
@@ -369,7 +418,7 @@ public static class UltronHands
         }
         else
         {
-            IntPtr fg = GetForegroundWindow();
+            IntPtr fg = WorkForeground();
             RECT w = new RECT();
             if (fg != IntPtr.Zero && !IsIconic(fg)) w = Bounds(fg);
             l = w.Left; t = w.Top; r = w.Right; b = w.Bottom;
@@ -660,20 +709,13 @@ public static class UltronHands
         string t = Title(h).Trim();
         if (t.Length == 0) return 0;
         if (t.IndexOf("installer", StringComparison.OrdinalIgnoreCase) >= 0) return 0;
-        int score;
-        if (string.Equals(t, want, StringComparison.OrdinalIgnoreCase)) score = 100;
-        else if (t.StartsWith(want + " ", StringComparison.OrdinalIgnoreCase) || t.StartsWith(want + " -", StringComparison.OrdinalIgnoreCase)) score = 80;
-        else if (t.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) score = 40;
-        else return 0;
-        uint pid;
-        GetWindowThreadProcessId(h, out pid);
-        string p = ProcessName(pid).ToLowerInvariant();
-        if (p == "msedge" || p == "chrome" || p == "brave" || p == "firefox") score += 20;
-        return score;
+        // Only the app window whose title is exactly ULTRON: a browser tab or page that
+        // merely mentions ULTRON in its title is some other window. No browser gets priority.
+        if (!string.Equals(t, want, StringComparison.OrdinalIgnoreCase)) return 0;
+        return 100;
     }
 
-    // The ULTRON window: the one in front if it matches, else the best titled match
-    // (Edge and Chrome windows get priority over other programs).
+    // The ULTRON window: exact title match (the one in front first, else the first exact match).
     static IntPtr FindUltron(string want)
     {
         if (string.IsNullOrEmpty(want)) want = "ULTRON";
@@ -969,11 +1011,11 @@ public static class UltronHands
         else if (hasOriginal)
         {
             h = FindUltron(title);
-            if (h == IntPtr.Zero) return "{\"ok\":true,\"mini\":false,\"restored\":false}";
+            if (h == IntPtr.Zero) return "{\"ok\":false,\"mini\":false,\"restored\":false,\"error\":\"No ULTRON window found.\"}";
         }
         else
         {
-            return "{\"ok\":true,\"mini\":false,\"restored\":false}";
+            return "{\"ok\":false,\"mini\":false,\"restored\":false,\"error\":\"No saved window layout.\"}";
         }
         if (fromSaved)
         {
@@ -985,6 +1027,7 @@ public static class UltronHands
         }
         bool wasTopmost = (exStyle & WS_EX_TOPMOST) != 0;
         bool wasMax = showCmd == SW_SHOWMAXIMIZED;
+        bool wasMin = showCmd == 2 || showCmd == 7; // SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE
         SetWindowRgn(h, IntPtr.Zero, true);
         SetWindowLong(h, GWL_STYLE, style & ~WS_MAXIMIZE);
         SetWindowLong(h, GWL_EXSTYLE, exStyle);
@@ -1007,15 +1050,44 @@ public static class UltronHands
         if (!placed)
         {
             int w = Math.Max(200, right - left), hh = Math.Max(120, bottom - top);
-            SetWindowPos(h, wasTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, left, top, w, hh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            placed = SetWindowPos(h, wasTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, left, top, w, hh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         }
+        if (!placed) return "{\"ok\":false,\"mini\":false,\"restored\":false,\"error\":\"Windows did not let me put the ULTRON window back.\"}";
         ShowWindowAsync(h, wasMax ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+        // Check that the window really went back: still open, not minimized, maximized
+        // again if it was, and its normal size back (not the tiny strip).
+        bool settled = false;
+        RECT r = new RECT();
+        for (int i = 0; i < 40; i++)
+        {
+            if (!IsWindow(h)) break;
+            if (!IsIconic(h) && (!wasMax || IsZoomed(h)))
+            {
+                r = Bounds(h);
+                int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+                if (w > 50 && hh > 50)
+                {
+                    if (wasMax || wasMin) settled = true;
+                    else
+                    {
+                        int wantW = Math.Max(1, right - left), wantH = Math.Max(1, bottom - top);
+                        if (Math.Abs(w - wantW) <= 80 && Math.Abs(hh - wantH) <= 80) settled = true;
+                    }
+                }
+            }
+            if (settled) break;
+            Thread.Sleep(30);
+        }
+        if (!settled)
+        {
+            bool gone = !IsWindow(h);
+            return "{\"ok\":false,\"mini\":false,\"restored\":false,\"error\":" + Js(gone ? "The ULTRON window has closed." : "The ULTRON window did not return to its old place.") + "}";
+        }
         SetForegroundWindow(h);
         savedValid = false;
         savedHwnd = IntPtr.Zero;
         miniTitlePx = -1;
         miniTitleScale = 0;
-        RECT r = Bounds(h);
         return "{\"ok\":true,\"mini\":false,\"restored\":true,\"bounds\":" + BoundsJson(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) + "}";
     }
 
@@ -1075,7 +1147,11 @@ public static class UltronHands
                 Thread.Sleep(12);
             }
         }
-        SetCursorPos(x, y);
+        if (!SetCursorPos(x, y))
+            throw new Exception("Windows did not let me move the mouse cursor (error " + Marshal.GetLastWin32Error() + "). The PC may be locked or another program is blocking the mouse.");
+        POINT q;
+        if (!GetCursorPos(out q) || Math.Abs(q.X - x) > 2 || Math.Abs(q.Y - y) > 2)
+            throw new Exception("The mouse cursor did not move to the target. The PC may be locked or another program is blocking the mouse.");
     }
 
     static INPUT Mouse(uint flags, uint data)
@@ -1174,7 +1250,8 @@ public static class UltronHands
 
     static bool Extended(ushort vk)
     {
-        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C || vk == 0x5D;
+        // navigation, arrows, right ctrl/alt, Windows keys, AND media/volume keys (0xAD..0xB3)
+        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C || vk == 0x5D || (vk >= 0xAD && vk <= 0xB3);
     }
 
     static INPUT KeyInput(ushort vk, bool up)
@@ -1368,8 +1445,8 @@ public static class UltronUia
 
     public static string Observe(int max, bool all, int timeoutMs)
     {
-        IntPtr fg = UltronHands.Foreground();
-        if (fg == IntPtr.Zero) throw new Exception("No window is in front right now.");
+        IntPtr fg = UltronHands.WorkForeground();
+        if (fg == IntPtr.Zero) throw new Exception("No other window is in front right now (the ULTRON strip is skipped). Use read_text or a screenshot instead.");
         string window = UltronHands.WindowJson(fg);
         int[] wr = UltronHands.WindowRect(fg);
         Stopwatch sw = Stopwatch.StartNew();

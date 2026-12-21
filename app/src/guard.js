@@ -365,6 +365,27 @@ function subCommands(cmd) {
   return out;
 }
 
+// Quoted command words and script bodies: & "Remove-Item" ..., & (Get-Command Remove-Item),
+// $c = "Remove-Item ..."; iex $c, iex "...", and Start-Process strings. Their text is
+// checked as a command too, so a quoted verb cannot hide a destructive call.
+function unwrapCommandWords(cmd) {
+  return String(cmd ?? '')
+    .replace(/&\s*(?:"([^"]+)"|'([^']+)')/g, '$1$2')
+    .replace(/&\s*\(\s*(?:Get-Command|gcm)\s+["']?([^)"']+)["']?\s*\)/gi, '$1')
+    .replace(/\b(?:iex|invoke-expression)\s*\(\s*(?:"([^"]+)"|'([^']+)')\s*\)/gi, '$1$2');
+}
+
+function quotedBodies(cmd) {
+  const out = [];
+  const re = /"([^"]{2,})"|'([^']{2,})'/g;
+  let m;
+  while ((m = re.exec(String(cmd ?? '')))) {
+    const inner = String(m[1] ?? m[2] ?? '').trim();
+    if (inner && /\s/.test(inner) && /[a-z]/i.test(inner)) out.push(inner);
+  }
+  return out;
+}
+
 // A relative delete target (rm -rf ../Documents) is resolved against the folder the
 // command runs in, so dot segments cannot hide a protected folder.
 function resolveWithCwd(raw, cwd) {
@@ -381,6 +402,7 @@ function resolveWithCwd(raw, cwd) {
 }
 
 function reasonsOf(cmd, cwd, depth) {
+  cmd = unwrapCommandWords(cmd);
   const reasons = [];
   const add = (code, text) => {
     if (!reasons.some((r) => r.code === code && r.text === text)) reasons.push({ code, text });
@@ -406,9 +428,9 @@ function reasonsOf(cmd, cwd, depth) {
     }
   }
 
-  if (depth < 2) {
-    for (const inner of subCommands(cmd)) {
-      for (const r of reasonsOf(inner, cwd, depth + 1)) add(r.code, r.text);
+  if (depth < 4) {
+    for (const inner of [...subCommands(cmd), ...quotedBodies(cmd)]) {
+      if (inner !== cmd) for (const r of reasonsOf(inner, cwd, depth + 1)) add(r.code, r.text);
     }
   }
   return reasons;

@@ -92,7 +92,10 @@ function normalizeUrl(raw) {
 
 // Bing wraps some links in a click tracker: bing.com/ck/a?...&u=a1<base64url of the real URL>.
 function realBingUrl(href) {
-  const u = webUrl(href);
+  let raw = String(href ?? '').trim();
+  if (raw.startsWith('//')) raw = `https:${raw}`;
+  else if (/^\/ck\/a(?:[/?]|$)/i.test(raw)) raw = `https://www.bing.com${raw}`;
+  const u = webUrl(raw);
   if (!u) return null;
   if (/(^|\.)bing\.com$/i.test(u.hostname) && /^\/ck\/a/.test(u.pathname)) {
     const encoded = u.searchParams.get('u');
@@ -127,7 +130,7 @@ function realDuckUrl(href) {
 
 function addResult(list, seen, title, url, snippet) {
   const cleanUrl = normalizeUrl(url);
-  const cleanTitle = plainText(title).slice(0, MAX_TITLE).trim();
+  const cleanTitle = clip(plainText(title), MAX_TITLE).trim();
   if (!cleanUrl || !cleanTitle) return false;
   const key = cleanUrl.toLowerCase();
   if (seen.has(key)) return false;

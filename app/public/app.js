@@ -112,13 +112,13 @@
     },
   };
 
-  function toast(msg, ms = 2600) {
+  function toast(msg, ms = 2600, kind = 'error') {
     const t = $('#toast');
     t.textContent = msg;
     t.hidden = false;
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => { t.hidden = true; }, ms);
-    if (mini.on) miniStatus(msg, 'error'); // the strip has no room for the toast
+    if (mini.on) miniStatus(msg, kind); // the strip has no room for the toast
   }
 
   const money = (n, { sign = false } = {}) => {
@@ -288,7 +288,7 @@
   }
 
   async function copyText(text, msg = 'Copied') {
-    try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Copy failed'); }
+    try { await navigator.clipboard.writeText(text); toast(msg, 2600, 'done'); } catch { toast('Copy failed'); }
   }
 
   // The visible chat as clean Markdown, ready to paste into notes or another chat.
@@ -451,6 +451,10 @@
     clearMiniAnswerClasses();
     const body = $('#miniAnswerBody');
     if (body) body.innerHTML = '';
+    const picsEl = $('#miniAnswerPics');
+    if (picsEl) { picsEl.replaceChildren(); picsEl.hidden = true; }
+    const noteEl = $('#miniAnswerNote');
+    if (noteEl) noteEl.textContent = '';
     const answer = $('#miniAnswer');
     if (answer) answer.scrollTop = 0;
     if (mini.on) {
@@ -752,20 +756,30 @@
   async function answerMiniConfirm(allow) {
     const id = mini.confirmId;
     if (!id) return;
-    mini.confirmId = null;
     const cf = $('#miniConfirm');
-    if (cf) cf.hidden = true;
+    const buttons = [$('#miniAllow'), $('#miniDeny')].filter(Boolean);
+    for (const b of buttons) b.disabled = true;
     try {
       const r = await api('/api/confirm', { method: 'POST', body: { id, allow } });
-      settleConfirmById(id, allow);
       if (r && r.ok === false) {
+        mini.confirmId = null;
+        if (cf) cf.hidden = true;
+        settleConfirmById(id, allow);
         miniStatus('That request was already answered.');
         refreshState();
       } else {
+        mini.confirmId = null;
+        if (cf) cf.hidden = true;
+        settleConfirmById(id, allow);
         miniStatus(allow ? 'Allowed. Running it now…' : 'Declined. It did not run.', allow ? 'busy' : '');
       }
     } catch (e) {
-      miniStatus(e.message, 'error');
+      // Keep the Allow/Deny buttons and the pending id so the user can try again.
+      if (cf) cf.hidden = false;
+      miniStatus(e.message || 'Could not send your answer. Try again.', 'error');
+      refreshState();
+    } finally {
+      for (const b of buttons) b.disabled = false;
     }
   }
 
@@ -2342,7 +2356,7 @@
           break;
         }
         case 'status':
-          toast(ev.text);
+          toast(ev.text, 2600, '');
           break;
         case 'usage':
           onUsage(ev, turnUsage);
@@ -2959,7 +2973,7 @@
         else if (state.data.mini !== true && mini.on) setMiniUi(false);
       }
       if (mini.on) syncMiniConfirm(); // a pending OK comes back after a reload in the strip
-      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.13, then 10.13.1 after a self-upgrade
+      $('#brandVer').textContent = `v${String(state.data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1')}`; // 10.14, then 10.14.1 after a self-upgrade
       applySettings(); // also renders the status line
       Promise.resolve(bootRun.closed).then(sizeWelcomeBrain); // it reads every chat: after the start-up screen
       renderChatList();

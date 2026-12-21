@@ -998,3 +998,82 @@ test('an evening note belongs to that day, not to another time zone\'s tomorrow'
   await defs.remember.handler({ fact: 'Evening note' }, {});
   assert.equal(deps.memory.list().at(-1).date, '2026-12-15');
 }));
+
+test('computer: a batch that fails while the mouse button is held releases the button', async () => {
+  const c = new FakeComputer({ failOn: 'type' });
+  const r = await computerTool(c).handler({ actions: [{ action: 'left_mouse_down' }, { action: 'type', text: 'hello' }] }, {});
+  assert.equal(r.isError, true);
+  assert.match(text(r), /Step 2 of 2 \(type\) failed/);
+  assert.deepEqual(c.names(), ['left_mouse_down', 'type', 'left_mouse_up'], 'the held button is let go');
+});
+
+test('computer: an abort while the button is held releases it, and a mid-batch look is refused', async () => {
+  const c = new FakeComputer();
+  const ac = new AbortController();
+  const orig = c.act.bind(c);
+  c.act = async (action, p) => {
+    const r = await orig(action, p);
+    if (action === 'left_mouse_down') ac.abort();
+    return r;
+  };
+  const r = await computerTool(c).handler({ actions: [{ action: 'left_mouse_down' }, { action: 'type', text: 'hello' }] }, { signal: ac.signal });
+  assert.equal(r.isError, true);
+  assert.match(text(r), /Stopped/);
+  assert.deepEqual(c.names(), ['left_mouse_down', 'left_mouse_up']);
+
+  const c2 = new FakeComputer();
+  const bad = await computerTool(c2).handler({ actions: [{ action: 'screenshot' }, { action: 'type', text: 'x' }] }, {});
+  assert.equal(bad.isError, true);
+  assert.match(text(bad), /Step 1 \(screenshot\) is a look action\. Make it the last step of actions, or its own call\./);
+  assert.deepEqual(c2.names(), [], 'nothing runs when the batch has a look in the middle');
+  const badObserve = await computerTool(c2).handler({ actions: [{ action: 'observe' }, { action: 'left_click', coordinate: [1, 1] }] }, {});
+  assert.equal(badObserve.isError, true);
+  assert.deepEqual(c2.names(), []);
+});
+
+test('browser_open new_tab, browser_type warning, and browser_nav tabs and no-move answers', async () => {
+  const b = fakeBrowser();
+  const opened = [];
+  b.open = async (url, opts) => { opened.push([url, opts]); return PAGE; };
+  b.type = async (a) => ({ ...PAGE, warning: `Selector "${a.selector}" was not found; typed into the page text field instead.` });
+  b.back = async () => ({ ...PAGE, moved: false });
+  b.forward = async () => ({ ...PAGE, moved: false });
+  const tabs = [
+    { index: 0, url: PAGE.url, title: PAGE.title, active: true },
+    { index: 1, url: 'https://example.org/', title: 'Second page', active: false },
+  ];
+  b.tabs = async () => ({ ...PAGE, tabs });
+  b.newTab = async () => ({ ...PAGE, title: 'New tab page', tabs: [...tabs, { index: 2, url: 'about:blank', title: 'New tab page', active: true }] });
+  b.switchTab = async (i) => ({ ...PAGE, title: 'Second page', tabs: tabs.map((t, n) => ({ ...t, active: n === i })) });
+  b.closeTab = async (i) => (i === 'last' ? { open: false, browserClosed: true } : { ...PAGE, tabs: [tabs[0]] });
+  const defs = browserTools(b);
+  const r1 = await defs.browser_open.handler({ url: 'example.com', new_tab: true }, {});
+  assert.deepEqual(opened[0], ['example.com', { newTab: true }]);
+  assert.match(text(r1), /^Opened in a new tab: Example Domain - https:\/\/example\.com\//);
+  const typed = await defs.browser_type.handler({ selector: '#gone', text: 'hi' }, {});
+  assert.match(text(typed), /^Typed\. Selector "#gone" was not found; typed into the page text field instead\. Now: Example Domain/);
+  assert.match(text(await defs.browser_nav.handler({ action: 'back' }, {})), /^No earlier page\. Now: Example Domain/);
+  assert.match(text(await defs.browser_nav.handler({ action: 'forward' }, {})), /^No later page\. Now: Example Domain/);
+  const list = text(await defs.browser_nav.handler({ action: 'tabs' }, {}));
+  assert.match(list, /^Open tabs \(2\):\n0: \* Example Domain - https:\/\/example\.com\/\n1: Second page - https:\/\/example\.org\//);
+  assert.match(text(await defs.browser_nav.handler({ action: 'new_tab' }, {})), /^Opened a new tab\. Now: New tab page/);
+  assert.match(text(await defs.browser_nav.handler({ action: 'switch_tab', index: 1 }, {})), /^Switched to tab\. Now: Second page/);
+  assert.match(text(await defs.browser_nav.handler({ action: 'close_tab', index: 1 }, {})), /^Closed tab\. Now: Example Domain/);
+  assert.match(text(await defs.browser_nav.handler({ action: 'close_tab', index: 'last' }, {})), /^Closed the last tab; browser closed\.$/);
+});
+
+test('browser_eval formats BigInt, circular objects, undefined, functions and strings safely', async () => {
+  const b = fakeBrowser();
+  const circle = { name: 'loop' };
+  circle.self = circle;
+  const values = { big: 5n, circ: circle, undef: undefined, fn: function named() {}, sym: Symbol('x'), str: 'hello', arr: [1n, { deep: 2n }] };
+  b.evaluate = async (e) => values[e];
+  const defs = browserTools(b);
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'big' }, {})), '5n');
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'circ' }, {})), '{"name":"loop","self":"[Circular]"}');
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'undef' }, {})), '(no return value)');
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'fn' }, {})), '[Function named]');
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'sym' }, {})), 'Symbol(x)');
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'str' }, {})), '"hello"');
+  assert.equal(text(await defs.browser_eval.handler({ expression: 'arr' }, {})), '["1n",{"deep":"2n"}]');
+});

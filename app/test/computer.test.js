@@ -740,3 +740,68 @@ test('read_text drops blank OCR boxes and keeps trimmed text', () => withCompute
   assert.deepEqual(r.lines, [{ text: 'Hello world', rect: [10, 10, 100, 30] }]);
   assert.deepEqual(c.lastText.map((l) => l.text), ['Hello world']);
 }));
+
+test('parseKeys handles volume and media keys and literal plus combinations', () => {
+  assert.deepEqual(parseKeys('volumeup'), [0xaf]);
+  assert.deepEqual(parseKeys('volumedown'), [0xae]);
+  assert.deepEqual(parseKeys('mute'), [0xad]);
+  assert.deepEqual(parseKeys('playpause'), [0xb3]);
+  assert.deepEqual(parseKeys('nexttrack'), [0xb0]);
+  assert.deepEqual(parseKeys('prevtrack'), [0xb1]);
+  assert.deepEqual(parseKeys('ctrl++'), [0x11, 0x10, 0xbb]);
+  assert.deepEqual(parseKeys('shift++'), [0x10, 0xbb], 'Shift is not pressed twice');
+  assert.deepEqual(parseKeys('ctrl+plus'), [0x11, 0x10, 0xbb]);
+  assert.deepEqual(parseKeys('+'), [0x10, 0xbb]);
+});
+
+test('bestWindow understands everyday app names and aliases', () => {
+  const wins = [
+    { hwnd: 1, title: 'Program Manager', process: 'explorer' },
+    { hwnd: 2, title: 'File Explorer', process: 'explorer' },
+    { hwnd: 3, title: 'main.py - Visual Studio Code', process: 'Code' },
+    { hwnd: 4, title: 'New tab', process: 'msedge' },
+    { hwnd: 5, title: 'Windows Terminal', process: 'WindowsTerminal' },
+  ];
+  assert.equal(bestWindow(wins, 'file explorer').hwnd, 2);
+  assert.equal(bestWindow(wins, 'vscode').hwnd, 3);
+  assert.equal(bestWindow(wins, 'edge').hwnd, 4);
+  assert.equal(bestWindow(wins, 'windows terminal').hwnd, 5);
+  assert.equal(bestWindow(wins, 'nothing here'), null);
+});
+
+test('click_element refuses a disabled control without moving or clicking', () => withComputerOpts(richHelper(), {}, async (c) => {
+  await c.act('observe');
+  c.helper.calls.length = 0;
+  await assert.rejects(c.act('click_element', { element: 3 }), /is disabled, so it cannot be clicked/);
+  const acted = c.helper.calls.filter(([cmd]) => ['move', 'click', 'down'].includes(cmd));
+  assert.deepEqual(acted, [], 'no cursor move and no click for a disabled control');
+}));
+
+test('scroll checks direction and amount, and with no target aims at the focused window center', () => withComputerOpts(richHelper(), {}, async (c) => {
+  await assert.rejects(c.act('scroll', { scroll_direction: 'sideways', scroll_amount: 2 }), /scroll_direction must be up, down, left or right/);
+  await assert.rejects(c.act('scroll', { scroll_direction: 'down', scroll_amount: 0 }), /scroll_amount must be a whole number/);
+  await assert.rejects(c.act('scroll', { scroll_direction: 'down', scroll_amount: 'many' }), /scroll_amount must be a whole number/);
+  c.helper.calls.length = 0;
+  await c.act('scroll', { scroll_direction: 'down', scroll_amount: 2 });
+  assert.deepEqual(c.helper.calls.find(([cmd]) => cmd === 'move')[1], { x: 500, y: 400, smooth: true });
+  assert.deepEqual(c.helper.calls.at(-1), ['wheel', { dx: 0, dy: -2 }]);
+}));
+
+test('wait stops at once when the turn is aborted', () => withComputerOpts(richHelper(), {}, async (c) => {
+  const ac = new AbortController();
+  const t0 = Date.now();
+  const waiting = c.act('wait', { duration: 5 }, { signal: ac.signal });
+  setTimeout(() => ac.abort(), 30);
+  await assert.rejects(waiting, /Stopped\./);
+  assert.ok(Date.now() - t0 < 1500, 'the wait did not run its full length');
+}));
+
+test('left_mouse_up still releases the button in the corner or after an abort', () => withComputerOpts(richHelper({ cursor: { x: 0, y: 0 } }), {}, async (c) => {
+  await c.act('left_mouse_up');
+  assert.deepEqual(c.helper.calls.at(-1), ['up', { button: 'left' }]);
+  c.helper.calls.length = 0;
+  const ac = new AbortController();
+  ac.abort();
+  await c.act('left_mouse_up', {}, { signal: ac.signal });
+  assert.deepEqual(c.helper.calls.at(-1), ['up', { button: 'left' }]);
+}));

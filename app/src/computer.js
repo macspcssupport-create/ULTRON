@@ -78,21 +78,47 @@ const VK = {
   minus: 0xbd, '-': 0xbd, equal: 0xbb, '=': 0xbb, plus: 0xbb, comma: 0xbc, ',': 0xbc, period: 0xbe, '.': 0xbe,
   slash: 0xbf, '/': 0xbf, semicolon: 0xba, ';': 0xba, apostrophe: 0xde, quote: 0xde, "'": 0xde,
   bracketleft: 0xdb, '[': 0xdb, bracketright: 0xdd, ']': 0xdd, backslash: 0xdc, '\\': 0xdc, grave: 0xc0, '`': 0xc0,
+  // Volume and media keys.
+  volumeup: 0xaf, volume_up: 0xaf, vol_up: 0xaf, increasevolume: 0xaf,
+  volumedown: 0xae, volume_down: 0xae, vol_down: 0xae, decreasevolume: 0xae,
+  volumemute: 0xad, volume_mute: 0xad, mute: 0xad, unmute: 0xad,
+  mediaplaypause: 0xb3, playpause: 0xb3, mediaplay: 0xb3, mediapause: 0xb3,
+  medianext: 0xb0, nexttrack: 0xb0, medianexttrack: 0xb0,
+  mediaprev: 0xb1, prevtrack: 0xb1, mediaprevioustrack: 0xb1,
+  mediastop: 0xb2, stopmedia: 0xb2,
 };
 
 export function parseKeys(combo) {
-  const parts = String(combo ?? '').split('+').map((p) => p.trim()).filter(Boolean);
+  const rawText = String(combo ?? '').trim();
+  if (!rawText) throw new Error('Unknown key: give keys like ctrl+s or Return');
+  // A trailing ++ is the literal '+' key (ctrl++ means Ctrl plus '+').
+  const trailingPlus = rawText === '+' || rawText.endsWith('++');
+  const body = trailingPlus ? (rawText === '+' ? '' : rawText.slice(0, -2)) : rawText;
+  const parts = body.split('+').map((p) => p.trim()).filter(Boolean);
+  if (trailingPlus) parts.push('+');
   if (!parts.length) throw new Error('Unknown key: give keys like ctrl+s or Return');
-  return parts.flatMap((raw) => {
+  const out = [];
+  let needsShiftForPlus = false;
+  for (const raw of parts) {
     const k = raw.toLowerCase();
-    if (k === 'plus') return [VK.shift, VK.equal]; // '+' is Shift with the '=' key
-    if (Object.hasOwn(VK, k)) return [VK[k]]; // own keys only: 'constructor' is not a key
-    if (/^[a-z]$/.test(k)) return [k.toUpperCase().charCodeAt(0)];
-    if (/^[0-9]$/.test(k)) return [k.charCodeAt(0)];
+    if (k === '+' || k === 'plus') {
+      out.push(VK.equal);
+      needsShiftForPlus = true;
+      continue;
+    }
+    if (Object.hasOwn(VK, k)) { out.push(VK[k]); continue; } // own keys only: 'constructor' is not a key
+    if (/^[a-z]$/.test(k)) { out.push(k.toUpperCase().charCodeAt(0)); continue; }
+    if (/^[0-9]$/.test(k)) { out.push(k.charCodeAt(0)); continue; }
     const f = k.match(/^f([1-9]|1[0-9]|2[0-4])$/);
-    if (f) return [0x6f + Number(f[1])];
+    if (f) { out.push(0x6f + Number(f[1])); continue; }
     throw new Error(`Unknown key "${raw}"`);
-  });
+  }
+  if (needsShiftForPlus && !out.includes(VK.shift)) {
+    // Shift down before the '=' key, without pressing Shift twice when it was named already.
+    const at = out.indexOf(VK.equal);
+    out.splice(at < 0 ? 0 : at, 0, VK.shift);
+  }
+  return out;
 }
 
 // ---- finding text that Windows OCR read on screen
@@ -153,19 +179,40 @@ export function findText(lines, want, occurrence) {
 
 // ---- windows: the best match for a title or app name
 
-function windowScore(w, want) {
+// Everyday app names that differ from the window title or process name.
+const WINDOW_ALIASES = {
+  'file explorer': 'explorer', explorer: 'explorer', files: 'explorer',
+  'vs code': 'visual studio code', vscode: 'visual studio code', code: 'visual studio code',
+  'windows terminal': 'windowsterminal', terminal: 'windowsterminal',
+  'command prompt': 'cmd', 'cmd prompt': 'cmd',
+  'task manager': 'taskmgr', 'snipping tool': 'snippingtool',
+  'google chrome': 'chrome', 'microsoft edge': 'msedge', edge: 'msedge',
+};
+const plainName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function scoreWindow(w, qRaw) {
+  const q = qRaw.toLowerCase().replace(/\.exe$/, '');
+  const qn = plainName(q);
+  if (!qn) return 0;
   const title = String(w.title || '').toLowerCase();
   const proc = String(w.process || '').toLowerCase();
-  const q = want.toLowerCase().replace(/\.exe$/, '');
-  if (!q) return 0;
-  if (title === q) return 100;
-  if (proc === q) return 90;
-  if (title.startsWith(q)) return 80;
-  if (title.includes(q)) return 70;
-  if (proc.includes(q)) return 60;
-  const parts = q.split(' ').filter(Boolean);
+  const titleN = plainName(title);
+  const procN = plainName(proc);
+  if (title === q || titleN === qn) return 100;
+  if (proc === q || procN === qn) return 90;
+  if (title.startsWith(q) || titleN.startsWith(qn)) return 80;
+  if (title.includes(q) || titleN.includes(qn)) return 70;
+  if (proc.includes(q) || procN.includes(qn)) return 60;
+  const parts = q.split(/\s+/).filter(Boolean);
   if (parts.length > 1 && parts.every((x) => title.includes(x) || proc.includes(x))) return 50;
   return 0;
+}
+
+function windowScore(w, want) {
+  const q = String(want || '').toLowerCase().replace(/\.exe$/, '').trim();
+  if (!q) return 0;
+  const variants = Object.hasOwn(WINDOW_ALIASES, q) ? [q, WINDOW_ALIASES[q]] : [q];
+  return Math.max(0, ...variants.map((v) => scoreWindow(w, v)));
 }
 
 // Windows come front first, so among equal matches the one sir used last wins.
@@ -319,20 +366,45 @@ export class Computer {
 
   // One action at a time: the mouse is shared by every chat, so actions never interleave.
   // A wait holds nobody up, so it runs outside the line.
-  act(action, p = {}) {
+  act(action, p = {}, opts = {}) {
     const params = p && typeof p === 'object' ? p : {};
-    if (action === 'wait') return this.#wait(params);
-    const run = this.#queue.then(() => this.#run(action, params));
+    const signal = opts?.signal || null;
+    if (action === 'wait') return this.#wait(params, { signal });
+    const run = this.#queue.then(() => this.#run(action, params, { signal }));
     this.#queue = run.then(noop, noop);
     return run;
   }
 
-  async #wait(p) {
-    await sleep(clamp(Number(p.duration) || 1, 0, 30) * 1000);
+  #abortError() {
+    return new Error('Stopped.');
+  }
+
+  async #naptime(ms, signal) {
+    if (signal?.aborted) throw this.#abortError();
+    await new Promise((done, bad) => {
+      let timer = null;
+      const onAbort = () => {
+        clearTimeout(timer);
+        bad(this.#abortError());
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        done();
+      }, ms);
+      timer.unref?.();
+    });
+  }
+
+  async #wait(p, { signal } = {}) {
+    const ms = clamp(Number(p.duration ?? p.seconds ?? p.ms / 1000) || 1, 0, 30) * 1000;
+    await this.#naptime(ms, signal);
     return { done: 'wait' };
   }
 
-  async #run(action, p) {
+  async #run(action, p, { signal } = {}) {
+    const releasing = action === 'left_mouse_up'; // always allowed so Stop never leaves the button held
+    if (signal?.aborted && !releasing) throw this.#abortError();
     switch (action) {
       case 'screenshot': return this.#screenshot(p);
       case 'zoom': return this.#zoom(p);
@@ -343,16 +415,16 @@ export class Computer {
       default:
         if (!ACTING.has(action)) throw new Error(`Unknown action "${action}"`);
     }
-    await this.#emergencyStop();
+    if (!releasing) await this.#emergencyStop();
     // A window named on any acting step comes to the front first, so type, key and
     // clicks land in the app the model meant instead of whatever had focus.
     let focused = null;
-    if (action !== 'focus_window' && typeof p.window === 'string' && p.window.trim()) {
+    if (!releasing && action !== 'focus_window' && typeof p.window === 'string' && p.window.trim()) {
       if (hasElement(p)) throw new Error('Use focus_window first, then observe, then click_element: focusing a window clears the element ids.');
       focused = (await this.#focusWindow({ window: p.window })).focused;
       this.#forgetLook();
     }
-    if (focused) await this.#emergencyStop(); // sir's corner still wins after a window switch
+    if (focused && !releasing) await this.#emergencyStop(); // sir's corner still wins after a window switch
     this.#forgetLook();
     let result;
     try {
@@ -360,8 +432,9 @@ export class Computer {
     } finally {
       this.#forgetLook(); // the screen may have changed, even if the action failed part-way
     }
+    if (signal?.aborted && !releasing) throw this.#abortError();
     this.onActivity(action);
-    if (this.settleMs) await sleep(this.settleMs);
+    if (this.settleMs) await this.#naptime(this.settleMs, releasing ? null : signal);
     return { ...(result || { done: action }), ...(focused ? { focused } : {}) };
   }
 
@@ -400,7 +473,9 @@ export class Computer {
     switch (action) {
       case 'click_element': {
         if (!hasElement(p)) throw new Error('Give element: an id from observe.');
-        const el = await this.#aim(p, { required: true });
+        const el = await this.#liveElement(p.element);
+        if (el.enabled === false) throw new Error(`Element ${el.id} ${el.type || 'element'}${el.name ? ` "${el.name}"` : ''} is disabled, so it cannot be clicked.`);
+        await this.#moveToPoint(centerOf(el.rect));
         await this.#click(buttonOf(p.button), intIn(p.count, 1, 1, 3), p.text);
         return { clicked: { id: el.id, type: el.type, name: el.name } };
       }
@@ -427,20 +502,31 @@ export class Computer {
         }
         return null;
       case 'scroll': {
+        const d = String(p.scroll_direction ?? 'down').trim().toLowerCase();
+        if (!['up', 'down', 'left', 'right'].includes(d)) throw new Error('scroll_direction must be up, down, left or right.');
+        const rawAmount = p.scroll_amount === undefined || p.scroll_amount === null || p.scroll_amount === '' ? 3 : Number(p.scroll_amount);
+        if (!Number.isFinite(rawAmount) || rawAmount <= 0) throw new Error('scroll_amount must be a whole number of notches from 1 to 50.');
+        const n = clamp(Math.round(rawAmount), 1, 50);
         if (hasElement(p) || p.coordinate) await this.#aim(p, { required: true });
-        const n = Math.max(1, Math.round(Number(p.scroll_amount) || 3));
-        const d = p.scroll_direction || 'down';
+        else {
+          // Aim at the focused window's center, so the wheel does not scroll whatever happens
+          // to sit under an old cursor position.
+          let f = null;
+          try { f = await this.helper.call('focus'); } catch { /* no focus info: keep old aim */ }
+          const r = Array.isArray(f?.rect) && f.rect.length === 4 ? f.rect : null;
+          if (r && r[2] > r[0] && r[3] > r[1]) await this.#moveToPoint(centerOf(r));
+        }
         await this.helper.call('wheel', { dx: d === 'right' ? n : d === 'left' ? -n : 0, dy: d === 'up' ? n : d === 'down' ? -n : 0 });
         return null;
       }
       case 'type': {
-        const text = String(p.text ?? '');
+        const text = String(p.text ?? p.value ?? p.content ?? '');
         if (!text) throw new Error('Give text to type.');
         await this.helper.call('text', { text });
         return null;
       }
       case 'key':
-        await this.helper.call('keys', { vks: parseKeys(p.text) });
+        await this.helper.call('keys', { vks: parseKeys(p.text ?? p.key ?? p.keys) });
         return null;
       default:
         throw new Error(`Unknown action "${action}"`);
@@ -552,6 +638,7 @@ export class Computer {
       const r = regionToScreen(p.region, this.geo);
       return { left: r.left, top: r.top, width: r.width, height: r.height };
     }
+    if (p.screen === 'all') return this.#virtualArea();
     if (p.all === true) return this.#primaryArea();
     return {}; // the window in front
   }
@@ -559,6 +646,16 @@ export class Computer {
   async #primaryArea() {
     if (!this.primary) this.primary = (await this.helper.call('screen')).primary;
     const s = this.primary;
+    return { left: s.left, top: s.top, width: s.width, height: s.height };
+  }
+
+  async #virtualArea() {
+    if (!this.virtual) {
+      const s = await this.helper.call('screen');
+      this.virtual = s.virtual || s.primary;
+      if (!this.primary) this.primary = s.primary;
+    }
+    const s = this.virtual;
     return { left: s.left, top: s.top, width: s.width, height: s.height };
   }
 

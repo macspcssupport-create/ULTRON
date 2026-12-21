@@ -1,4 +1,4 @@
-ULTRON v10.13 - your personal AI system, powered by Claude
+ULTRON v10.14 - your personal AI system, powered by Claude
 ==========================================================
 
 Ultron is Claude (the same engine as Claude Code) running on your own PC, with
@@ -22,7 +22,7 @@ INSTALL (one time, about 5-10 minutes)
 STEP 1 - UNZIP
 1. Right-click the downloaded zip and choose "Extract All...". Pick a
    folder that can stay in place, like Documents, and click Extract (the
-   zip makes a folder such as Documents\ULTRON-v10.13-github). Do not run
+   zip makes a folder such as Documents\ULTRON-v10.14-github). Do not run
    Ultron from inside the zip. Windows can make a second folder with
    the same name inside; open folders until you see "INSTALL ULTRON.bat".
 2. Open the extracted folder: it holds "INSTALL ULTRON.bat",
@@ -131,6 +131,44 @@ UPDATING FROM AN OLDER ULTRON
    Systems check. If Start with Windows says it is set to another copy,
    click "Turn on" so Windows starts this one.
 4. Delete the old folder once you are happy.
+
+
+NEW IN v10.14
+-------------
+Built on v10.13 with fixes from 30 end-to-end desktop task flows.
+
+Opening sites, apps and files:
+- open handles host:port addresses, spaces in web addresses, YouTube Music
+  names, script and program files, and common folder names. A missing file
+  or browser gives a clear error instead of a false success.
+- The default browser launches only when the PC has it. Apps open with
+  friendlier names, such as Calculator and File Explorer.
+
+Browser and screen control:
+- The private browser types into the visible field when a selector has a
+  hidden first match, accepts page dialogs and reports them once, and has
+  tabs: new_tab, tabs, switch_tab and close_tab.
+- browser_nav back and forward say when there is no page to move to. A
+  scroll that moves nothing says so. Rich text fields append at the end.
+- Computer actions handle volume and media keys, literal plus keys, window
+  names like File Explorer and VS Code, disabled controls, scroll checks,
+  a Stop during a wait, and always release a held mouse button.
+- Stop during a top-strip request stops the screen look at once and shows
+  "Stopped, sir." instead of a quiet end.
+
+Replies and safety:
+- The local brain says when it has not opened, played or saved something
+  yet, and stops at once when the safety check blocks a call.
+- The safety check finds more hidden commands: quoted commands run with &,
+  Invoke-Expression text and nested PowerShell commands.
+- Web search decodes more Bing links, and long text is cut without breaking
+  emoji. The top strip drops lines that belong to the strip itself.
+- A failed window restore keeps the strip state and saved window layout,
+  so a retry or the next start puts the window back.
+- The tool list stays within its size limits.
+
+- The version is now 10.14.0 (shown as v10.14 in the window). Self-upgrades
+  move it to 10.14.1, then higher.
 
 
 NEW IN v10.13
@@ -591,7 +629,7 @@ Self-improve:
 - Settings > Self-improve > "Let me review upgrades first" makes a finished
   upgrade wait for you (Apply & restart, Discard, See changes). The same
   section lists past upgrades and keeps the last 5 versions to roll back to.
-- Each upgrade raises the version by one step (10.13.0, then 10.13.1). Upgrades
+- Each upgrade raises the version by one step (10.14.0, then 10.14.1). Upgrades
   can't add npm packages, and the swap works on Windows only. Your data folder
   (%APPDATA%\Ultron) is never part of an upgrade.
 

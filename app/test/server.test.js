@@ -585,7 +585,10 @@ test('Stop ends a local reply and keeps what arrived', async () => {
     assert.equal(JSON.parse(stopped.body).stopped, true);
     const r = await pending;
     assert.equal(textOf(r), 'Partial');
-    assert.equal(eventsOf(r).some((e) => e.type === 'error'), false);
+    const errs = eventsOf(r).filter((e) => e.type === 'error');
+    assert.equal(errs.length, 1, 'Stop shows as a stopped error, not a quiet end');
+    assert.equal(errs[0].code, 'stopped');
+    assert.equal(errs[0].message, 'Stopped, sir.');
     assert.deepEqual((await t.get('/api/state')).body.busy, []);
   } finally {
     await t.done();

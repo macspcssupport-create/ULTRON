@@ -52,14 +52,14 @@ function fakeDefs(calls = []) {
   const def = (name, inputSchema, reply = 'ok') => ({ name, description: `${name} tool`, inputSchema, handler: async (args, extra) => { calls.push({ name, args, extra }); return typeof reply === 'function' ? reply(args) : text(reply); } });
   return [
     def('computer', { action: z.enum(['screenshot', 'observe', 'click', 'type']), coordinate: z.array(z.number()).optional(), text: z.string().optional() }, (a) => ({ content: [{ type: 'text', text: `did ${a.action}` }, { type: 'image', data: 'QUJD', mimeType: 'image/png' }] })),
-    def('browser_open', { url: z.string() }, 'opened'),
+    def('browser_open', { url: z.string(), new_tab: z.boolean().optional() }, 'opened'),
     def('browser_read', {}, 'page text'),
-    def('browser_click', { ref: z.string().optional(), selector: z.string().optional() }, 'clicked'),
+    def('browser_click', { ref: z.string().optional(), selector: z.string().optional(), right: z.boolean().optional(), double: z.boolean().optional() }, 'clicked'),
     def('browser_select', { ref: z.string().optional(), selector: z.string().optional(), value: z.string().optional(), label: z.string().optional(), index: z.number().optional() }, 'selected'),
     def('browser_hover', { ref: z.string().optional(), selector: z.string().optional() }, 'hovered'),
     def('browser_wait', { selector: z.string().optional(), text: z.string().optional(), ms: z.number().optional(), timeout: z.number().optional() }, 'waited'),
     def('browser_screenshot', {}, 'shot'),
-    def('browser_nav', { action: z.enum(['back', 'forward', 'reload', 'close']) }, 'navigated'),
+    def('browser_nav', { action: z.enum(['back', 'forward', 'reload', 'close', 'new_tab', 'tabs', 'close_tab', 'switch_tab']), index: z.number().optional() }, 'navigated'),
     def('remember', { fact: z.string(), importance: z.number().optional() }, 'remembered'),
     def('schedule_task', { when: z.string(), prompt: z.string(), repeat: z.boolean().optional() }, 'scheduled'),
   ];
@@ -78,7 +78,7 @@ test('the toolkit offers shell, read, write and edit, plus what the registry has
   const full = createLocalToolkit({ defs: fakeDefs(), cwd: tmpdir(), vision: false });
   assert.deepEqual(full.names, ['shell', 'read', 'write', 'edit', 'computer', 'browser', 'ultron']);
   const browser = full.schemas.find((s) => s.function.name === 'browser').function;
-  assert.deepEqual(browser.parameters.properties.action.enum, ['open', 'read', 'click', 'select', 'hover', 'wait', 'back', 'forward', 'reload', 'close'], 'no screenshot action for a model that reads text');
+  assert.deepEqual(browser.parameters.properties.action.enum, ['open', 'read', 'click', 'select', 'hover', 'wait', 'back', 'forward', 'reload', 'close', 'new_tab', 'tabs', 'close_tab', 'switch_tab'], 'no screenshot action for a model that reads text');
   const ultron = full.schemas.find((s) => s.function.name === 'ultron').function;
   assert.match(ultron.description, /remember\(fact, importance\?\)/);
   assert.match(ultron.description, /schedule_task\(when, prompt, repeat\?\)/);
@@ -635,10 +635,10 @@ test('browser: actions map to browser_<action>, navigation to browser_nav', asyn
 
   const bad = await tk.run('browser', { action: 'open' }, {});
   assert.equal(bad.isError, true);
-  assert.match(bad.output, /^browser_open got bad arguments \(url: .*It takes: url\.$/);
+  assert.match(bad.output, /^browser_open got bad arguments \(url: .*It takes: url, new_tab\?\.$/);
   const noShot = await tk.run('browser', { action: 'screenshot' }, {});
   assert.equal(noShot.isError, true);
-  assert.match(noShot.output, /browser needs action, one of: open, read, click, select, hover, wait, back, forward, reload, close\./);
+  assert.match(noShot.output, /browser needs action, one of: open, read, click, select, hover, wait, back, forward, reload, close, new_tab, tabs, close_tab, switch_tab\./);
   const none = await createLocalToolkit({ defs: [], cwd: tmpdir() }).run('browser', { action: 'open', url: 'x' }, {});
   assert.match(none.output, /There is no tool "browser"/);
 });
@@ -653,7 +653,7 @@ test('browser type: clear is offered and common argument names are accepted', as
   const tk = createLocalToolkit({ defs: [...fakeDefs(calls), bt], cwd: tmpdir() });
   const schema = tk.schemas.find((s) => s.function.name === 'browser').function;
   assert.equal(schema.parameters.properties.clear.type, 'boolean');
-  assert.deepEqual(schema.parameters.properties.action.enum, ['open', 'read', 'click', 'type', 'select', 'hover', 'wait', 'back', 'forward', 'reload', 'close']);
+  assert.deepEqual(schema.parameters.properties.action.enum, ['open', 'read', 'click', 'type', 'select', 'hover', 'wait', 'back', 'forward', 'reload', 'close', 'new_tab', 'tabs', 'close_tab', 'switch_tab']);
   assert.equal(schema.parameters.properties.label.type, 'string');
   assert.equal(schema.parameters.properties.index.type, 'number');
   assert.equal(schema.parameters.properties.ms.type, 'number');
@@ -1026,4 +1026,135 @@ test('shell accepts a line-array command and a timeout written with a unit', asy
   const ok = await tk.run('shell', { command_line: ['Write-Output one', 'Write-Output two'], timeout_s: '5 seconds' }, {});
   assert.equal(ok.isError, false);
   assert.match(ok.input.command, /Write-Output one\nWrite-Output two/);
+});
+
+test('computer: aliases for clicks, drags, keys, volume, scroll and window names reach the real action names', async () => {
+  const calls = [];
+  const comp = {
+    name: 'computer',
+    description: 'computer tool',
+    inputSchema: {
+      action: z.enum(['screenshot', 'observe', 'left_click', 'right_click', 'double_click', 'left_click_drag', 'key', 'type', 'scroll', 'focus_window', 'wait', 'mouse_move', 'click_text']).optional(),
+      coordinate: z.array(z.number()).optional(),
+      start_coordinate: z.array(z.number()).optional(),
+      text: z.string().optional(),
+      window: z.string().optional(),
+      scroll_direction: z.string().optional(),
+      scroll_amount: z.number().optional(),
+      duration: z.number().optional(),
+      region: z.array(z.number()).optional(),
+    },
+    handler: async (args) => { calls.push(args); return text('did it'); },
+  };
+  const tk = createLocalToolkit({ defs: [comp], cwd: tmpdir() });
+  const click = await tk.run('computer', { action: 'click', x: '15', y: '25' }, {});
+  assert.equal(click.isError, false, click.output);
+  assert.equal(calls.at(-1).action, 'left_click');
+  assert.deepEqual(calls.at(-1).coordinate, [15, 25]);
+
+  const vol = await tk.run('computer', { action: 'volume_up' }, {});
+  assert.equal(calls.at(-1).action, 'key');
+  assert.equal(calls.at(-1).text, 'volumeup');
+  assert.equal((await tk.run('computer', { action: 'mute' }, {})).isError, false);
+  assert.equal(calls.at(-1).text, 'mute');
+
+  const hot = await tk.run('computer', { action: 'hotkey', keys: ['ctrl', 's'], app: 'Notepad' }, {});
+  assert.equal(calls.at(-1).action, 'key');
+  assert.equal(calls.at(-1).text, 'ctrl+s');
+  assert.equal(calls.at(-1).window, 'Notepad');
+
+  await tk.run('computer', { action: 'drag', start_coordinate: '[1, 2]', end: '[30, 40]' }, {});
+  assert.equal(calls.at(-1).action, 'left_click_drag');
+  assert.deepEqual(calls.at(-1).start_coordinate, [1, 2]);
+  assert.deepEqual(calls.at(-1).coordinate, [30, 40]);
+
+  await tk.run('computer', { action: 'scroll_down', direction: 'down', amount: '3' }, {});
+  assert.equal(calls.at(-1).action, 'scroll');
+  assert.equal(calls.at(-1).scroll_direction, 'down');
+  assert.equal(calls.at(-1).scroll_amount, 3);
+
+  await tk.run('computer', { action: 'type', value: 'hello', window_title: 'Untitled - Notepad' }, {});
+  assert.equal(calls.at(-1).action, 'type');
+  assert.equal(calls.at(-1).text, 'hello');
+  assert.equal(calls.at(-1).window, 'Untitled - Notepad');
+});
+
+test('browser: search, labels, eval, console, new tabs and tab index aliases map to the right calls', async () => {
+  const calls = [];
+  const def = (name, schema, reply = 'ok') => ({ name, description: name, inputSchema: schema, handler: async (args) => { calls.push({ name, args }); return text(reply); } });
+  const defs = [
+    def('browser_open', { url: z.string(), new_tab: z.boolean().optional() }),
+    def('browser_click', { ref: z.string().optional(), selector: z.string().optional(), right: z.boolean().optional(), double: z.boolean().optional() }),
+    def('browser_type', { text: z.string(), ref: z.string().optional(), selector: z.string().optional(), clear: z.boolean().optional(), submit: z.boolean().optional() }),
+    def('browser_nav', { action: z.enum(['back', 'forward', 'reload', 'close', 'new_tab', 'tabs', 'close_tab', 'switch_tab']), index: z.number().optional() }),
+    def('browser_eval', { expression: z.string() }),
+    def('browser_console', { all: z.boolean().optional() }),
+    def('browser_wait', { selector: z.string().optional(), text: z.string().optional(), ms: z.number().optional(), timeout: z.number().optional() }),
+  ];
+  const tk = createLocalToolkit({ defs, cwd: tmpdir() });
+
+  const search = await tk.run('browser', { action: 'search', query: 'lofi hip hop' }, {});
+  assert.equal(search.canonical, 'mcp__ultron__browser_open');
+  assert.deepEqual(search.input, { url: 'lofi hip hop' });
+
+  const openTab = await tk.run('browser', { action: 'open_tab', url: 'https://example.com' }, {});
+  assert.equal(openTab.canonical, 'mcp__ultron__browser_open');
+  assert.deepEqual(openTab.input, { url: 'https://example.com', new_tab: true });
+  const blankTab = await tk.run('browser', { action: 'new_tab' }, {});
+  assert.equal(blankTab.canonical, 'mcp__ultron__browser_nav');
+  assert.deepEqual(blankTab.input, { action: 'new_tab' });
+  for (const a of ['tabs', 'close_tab']) {
+    const r = await tk.run('browser', { action: a }, {});
+    assert.equal(r.canonical, 'mcp__ultron__browser_nav');
+    assert.deepEqual(r.input, { action: a });
+  }
+  const sw = await tk.run('browser', { action: 'switch_tab', tab: '2' }, {});
+  assert.deepEqual(sw.input, { action: 'switch_tab', index: 2 });
+
+  const label = await tk.run('browser', { action: 'click', label: 'Sign in' }, {});
+  assert.equal(label.canonical, 'mcp__ultron__browser_click');
+  assert.deepEqual(label.input, { selector: 'text=Sign in' });
+  const right = await tk.run('browser', { action: 'click', selector: '#row', button: 'right' }, {});
+  assert.deepEqual(right.input, { selector: '#row', right: true });
+  const dbl = await tk.run('browser', { action: 'double_click', selector: '#row' }, {});
+  assert.deepEqual(dbl.input, { selector: '#row', double: true });
+
+  const ev = await tk.run('browser', { action: 'eval', code: 'document.title' }, {});
+  assert.equal(ev.canonical, 'mcp__ultron__browser_eval');
+  assert.deepEqual(ev.input, { expression: 'document.title' });
+  const con = await tk.run('browser', { action: 'console', include_all: 'true' }, {});
+  assert.equal(con.canonical, 'mcp__ultron__browser_console');
+  assert.deepEqual(con.input, { all: true });
+  const wt = await tk.run('browser', { action: 'wait', for_selector: '#late', timeout_ms: '2500' }, {});
+  assert.deepEqual(wt.input, { selector: '#late', timeout: 2500 });
+});
+
+test('ultron wrapper refuses browser_screenshot for a text-only model', async () => {
+  const calls = [];
+  const tk = createLocalToolkit({ defs: fakeDefs(calls), cwd: tmpdir(), vision: false });
+  const r = await tk.run('ultron', { tool: 'browser_screenshot', args: {} }, {});
+  assert.equal(r.isError, true);
+  assert.match(r.output, /browser_screenshot is not available for this model/);
+  assert.equal(calls.length, 0);
+  const seeing = createLocalToolkit({ defs: fakeDefs(calls), cwd: tmpdir(), vision: true });
+  const ok = await seeing.run('ultron', { tool: 'browser_screenshot', args: {} }, {});
+  assert.equal(ok.isError, false);
+  assert.equal(calls.at(-1).name, 'browser_screenshot');
+});
+
+test('headTail never splits an emoji at the cut and keeps both ends', () => {
+  const src = `${'😀'.repeat(3000)}MIDDLE${'🎬'.repeat(3000)}END`;
+  const out = headTail(src, 500);
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  assert.equal(lone.test(out), false, 'no lone surrogates around the cut');
+  assert.match(out, /^😀/);
+  assert.match(out, /END$/);
+  assert.match(out, /characters cut/);
+});
+
+test('shell in PowerShell stops on an error instead of returning exit 0 after later output', { skip: !WIN, timeout: 30000 }, async () => {
+  const tk = createLocalToolkit({ defs: [], cwd: dirOf(), hack: true });
+  const r = await tk.run('shell', { command: 'Write-Error "boom from test"; Write-Output "after error"' }, {});
+  assert.equal(r.isError, true, 'a PowerShell error makes the call fail');
+  assert.match(r.output, /boom from test/);
 });

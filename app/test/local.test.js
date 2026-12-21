@@ -476,7 +476,7 @@ test('agent: typing on screen when asked to open a site gets one nudge to call o
     const { reply } = await agent(o, kit, { text: 'can you open youtube.com for me in my chrome browser' });
     assert.equal(o.chats().length, 3, 'the false claim got one reminder');
     const nudged = o.chats()[2].messages;
-    assert.match(nudged.at(-1).content, /^Nothing has opened yet: computer only typed or clicked/);
+    assert.match(nudged.at(-1).content, /^Nothing has opened yet: no open call opened a site or app/);
     assert.match(nudged.at(-1).content, /"target":"youtube\.com","app":"chrome"/);
     assert.match(nudged.at(-1).content, /tell sir plainly what failed/);
     assert.match(reply.segments.at(-1).text, /did not open/);
@@ -763,10 +763,19 @@ test('agent: an ignored or falsely claimed success after a failed call gets one 
       await o3.close();
     }
   }
-  const o4 = await fakeOllama({ 'POST /api/chat': scripted([callStep(['shell', { command: 'bad' }]), 'Done, sir.']) });
+  const o4 = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'bad' }]),
+    'Done, sir.',
+    'It was blocked and did not run, sir.',
+  ]) });
   try {
-    await agent(o4, fakeKit({ answer: () => ({ output: 'Blocked by the safety check: nope', isError: true }) }));
-    assert.equal(o4.chats().length, 2, 'a blocked call is not nudged to retry');
+    const { reply } = await agent(o4, fakeKit({ answer: () => ({ output: 'Blocked by the safety check: nope', isError: true }) }));
+    assert.equal(o4.chats().length, 3, 'a blocked call claimed as done gets one honest reminder');
+    const nudged = o4.chats()[2].messages.at(-1).content;
+    assert.match(nudged, /blocked or declined and did not run/);
+    assert.match(nudged, /Do not retry/);
+    assert.equal(/That call failed/.test(nudged), false, 'never nudged to retry');
+    assert.match(reply.segments.at(-1).text, /did not run/);
   } finally {
     await o4.close();
   }
@@ -943,8 +952,9 @@ test('agent: stopping while a tool runs kills the tool and keeps what arrived', 
     assert.ok(Date.now() - t0 < 5000, 'did not wait for the 60 s command');
     assert.deepEqual(killed, [4242]);
     assert.equal(o.chats().length, 1, 'no further request after the stop');
-    assert.equal(reply.error, undefined);
-    assert.equal(ofType(events, 'error').length, 0);
+    assert.match(reply.error || '', /Stopped, sir\./);
+    assert.equal(reply.stopped, true);
+    assert.equal(ofType(events, 'error').length, 1);
     assert.equal(reply.segments[0].text, 'Starting. ');
     const tool = reply.segments.find((s) => s.type === 'tool');
     assert.equal(tool.isError, true);
@@ -1566,4 +1576,161 @@ test('recommendModel picks the model that fits this PC best', () => {
   assert.equal(recommendModel({ suggested: mixed.filter((x) => x.where !== 'gpu'), hardware: hw }), 'a:big');
   assert.equal(recommendModel({ suggested: [], installed: [], hardware: hw }), '');
   assert.equal(recommendModel({ installed, suggested, hardware: null }), '', 'no hardware, no recommendation');
+});
+
+test('agent: a real desktop opening is not nudged, and a false open claim with no desktop action is', async () => {
+  const batch = { actions: [{ action: 'key', text: 'win' }, { action: 'type', text: 'Notepad' }, { action: 'key', text: 'Return' }] };
+  const ok = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['computer', batch]),
+    'Opened Notepad, sir.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__computer', input: batch, output: 'Done: key, type, key.' }) });
+    await agent(ok, kit, { text: 'open Notepad' });
+    assert.equal(ok.chats().length, 2, 'the Start menu flow already opened it');
+  } finally {
+    await ok.close();
+  }
+  const fake = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'Get-ChildItem' }]),
+    'I opened YouTube for you, sir.',
+    'Sorry, sir. It did not open.',
+  ]) });
+  try {
+    await agent(fake, fakeKit(), { text: 'can you open youtube.com for me' });
+    assert.equal(fake.chats().length, 3, 'an unrelated shell command gets a reminder');
+    assert.match(fake.chats()[2].messages.at(-1).content, /^Nothing has opened yet/);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('agent: a save claim with no write or only Ctrl+S gets one reminder, a real write does not', async () => {
+  const shortcut = { actions: [{ action: 'key', text: 'ctrl+s' }] };
+  const onlyKey = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['computer', shortcut]),
+    'Saved it as report.txt, sir.',
+    'Sorry, sir. The file was not saved.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__computer', input: shortcut, output: 'Done: key.' }) });
+    const { reply } = await agent(onlyKey, kit, { text: 'save this as report.txt' });
+    assert.equal(onlyKey.chats().length, 3);
+    const nudge = onlyKey.chats()[2].messages.at(-1).content;
+    assert.match(nudge, /not saved yet: Ctrl\+S alone only opens the Save As dialog/);
+    assert.match(reply.segments.at(-1).text, /not saved/);
+  } finally {
+    await onlyKey.close();
+  }
+  const none = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'Get-Date' }]),
+    'Saved it, sir.',
+    'It was not saved, sir.',
+  ]) });
+  try {
+    await agent(none, fakeKit(), { text: 'save this as report.txt' });
+    assert.equal(none.chats().length, 3);
+    assert.match(none.chats()[2].messages.at(-1).content, /Nothing was saved yet/);
+  } finally {
+    await none.close();
+  }
+  const wrote = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['write', { path: 'report.txt', content: 'hello' }]),
+    'Saved it as report.txt, sir.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'Write', input: { path: 'report.txt', content: 'hello' }, output: 'Wrote report.txt' }) });
+    await agent(wrote, kit, { text: 'save this as report.txt' });
+    assert.equal(wrote.chats().length, 2, 'a successful write is not nudged');
+  } finally {
+    await wrote.close();
+  }
+});
+
+test('agent: negated success words count as admitting the failure', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'bad' }]),
+    'Sorry, sir: the file was not saved and not created.',
+  ]) });
+  try {
+    await agent(o, fakeKit({ answer: () => ({ output: 'exit 1 nope', isError: true }) }));
+    assert.equal(o.chats().length, 2, 'no success reminder after an honest failure');
+  } finally {
+    await o.close();
+  }
+});
+
+test('agent: a play claim needs a watch URL or the real screen, and a failed call reminder hides internal tool prefixes', async () => {
+  const priv = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['browser', { action: 'open', url: 'https://www.youtube.com/results?search_query=lofi' }]),
+    'Now playing lofi hip hop on YouTube, sir.',
+    'It did not play, sorry.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__browser_open', input: { url: 'https://www.youtube.com/results?search_query=lofi' }, output: 'Opened' }) });
+    await agent(priv, kit, { text: 'play lofi hip hop on youtube' });
+    assert.equal(priv.chats().length, 3);
+    assert.match(priv.chats()[2].messages.at(-1).content, /No video is playing yet/);
+  } finally {
+    await priv.close();
+  }
+  const watch = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['open', { target: 'https://www.youtube.com/watch?v=abc' }]),
+    'Playing it in your browser, sir.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__open', input: { target: 'https://www.youtube.com/watch?v=abc' }, output: 'Opened the video' }) });
+    await agent(watch, kit, { text: 'play this video on youtube' });
+    assert.equal(watch.chats().length, 2);
+  } finally {
+    await watch.close();
+  }
+  const failed = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['computer', { action: 'observe' }]),
+    'Done, sir.',
+    'The computer call failed and I could not finish.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: () => ({ canonical: 'mcp__ultron__computer', input: { action: 'observe' }, output: 'Error: nope', isError: true }) });
+    await agent(failed, kit, { text: 'look at my screen' });
+    assert.equal(failed.chats().length, 3);
+    const reminder = failed.chats()[2].messages.at(-1).content;
+    assert.match(reminder, /previous tool call \(computer\) failed/);
+    assert.equal(/mcp__ultron__/.test(reminder), false);
+  } finally {
+    await failed.close();
+  }
+});
+
+test('agent: a safety stop inside a batch stops all later tools in the same reply', async () => {
+  const o = await fakeOllama({ 'POST /api/chat': scripted([
+    callStep(['shell', { command: 'first' }]),
+    callStep(['shell', { command: 'second' }]),
+    'It was blocked and did not run, sir.',
+  ]) });
+  try {
+    const kit = fakeKit({ answer: (name, args) => (args.command === 'first'
+      ? { output: 'Step 2 of 2 (shell) failed: Stopped: Blocked by the safety check: no', isError: true }
+      : {}) });
+    const { reply } = await agent(o, kit, { text: 'do the two commands' });
+    assert.deepEqual(kit.calls.map((c) => c.args.command), ['first'], 'the second call never runs');
+    assert.equal(o.chats().length, 3);
+    const bodyText = JSON.stringify(o.chats()[2].messages);
+    assert.match(bodyText, /Not run: a previous call was blocked or declined/);
+    assert.match(bodyText, /Do not retry it/);
+    assert.match(reply.segments.at(-1).text, /blocked and did not run/);
+  } finally {
+    await o.close();
+  }
+});
+
+test('agent persona teaches real-browser playback and desktop keys within the length cap', () => {
+  const p = localAgentPersona({ address: 'sir', today: 'Tuesday, December 15, 2026 at 9:05 AM ET', platform: 'win32', workDir: 'C:\\Work', model: 'm:3b' });
+  assert.match(p, /watch URL/);
+  assert.match(p, /private browser has no sound/);
+  assert.match(p, /left_click_drag/);
+  assert.match(p, /volumeup/);
+  assert.match(p, /right_click \(context menus\)/);
+  assert.match(p, /zoom/);
+  assert.ok(p.length < 3600);
 });

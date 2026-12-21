@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { normalizeUrl, toFileUrl, browserLaunchOptions, browserExecutable, cutAtLine, UltronBrowser } from '../src/browser.js';
+import { join, dirname } from 'node:path';
+import { normalizeUrl, normalizeKeyCombo, toFileUrl, browserLaunchOptions, browserExecutable, cutAtLine, UltronBrowser } from '../src/browser.js';
 
 test('addresses: web, local servers and files all become URLs', () => {
   const cases = [
@@ -15,7 +15,22 @@ test('addresses: web, local servers and files all become URLs', () => {
     ['about:blank', 'about:blank'],
   ];
   for (const [input, want] of cases) assert.equal(normalizeUrl(input), want, input);
+  assert.equal(normalizeUrl('best coffee beans'), 'https://www.bing.com/search?q=best%20coffee%20beans', 'free text searches the web');
+  assert.equal(normalizeUrl('weather'), 'https://www.bing.com/search?q=weather', 'a bare word searches the web');
+  assert.equal(normalizeUrl('example.com'), 'https://example.com', 'a bare dot name is a host');
   assert.throws(() => normalizeUrl('   '), /url|path/i);
+});
+
+test('key combos are normalized for the browser: aliases, letters and function keys', () => {
+  assert.equal(normalizeKeyCombo('ctrl+shift+tab'), 'Control+Shift+Tab');
+  assert.equal(normalizeKeyCombo('escape'), 'Escape');
+  assert.equal(normalizeKeyCombo('esc'), 'Escape');
+  assert.equal(normalizeKeyCombo('enter'), 'Enter');
+  assert.equal(normalizeKeyCombo('f5'), 'F5');
+  assert.equal(normalizeKeyCombo('cmd+s'), 'Meta+s');
+  assert.equal(normalizeKeyCombo('win+d'), 'Meta+d');
+  assert.equal(normalizeKeyCombo('space'), 'Space');
+  assert.equal(normalizeKeyCombo(''), '');
 });
 
 test('Windows and Unix file paths become file URLs', () => {
@@ -434,3 +449,90 @@ test('probeBrowser opens and closes a browser and reports its version', { skip: 
   assert.equal(r.ok, true);
   assert.match(r.version, /\d+\./);
 });
+
+test('a selector with a hidden first match uses the visible one; a hidden-only target fails clearly', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b, html) => {
+  await b.open(html);
+  await b.type({ selector: 'input', text: 'hello' });
+  assert.equal(await b.evaluate("document.getElementById('v').value"), 'hello');
+  await b.click({ selector: 'button' });
+  assert.equal(await b.evaluate("document.getElementById('out').textContent"), 'visible clicked');
+  await assert.rejects(b.type({ selector: '#h', text: 'x' }), /hidden element, not a visible text field/);
+}, `<!doctype html><html><head><title>Visible first</title></head><body>
+<input id="h" type="text" style="display:none">
+<input id="v" placeholder="Visible">
+<button id="hb" style="display:none" onclick="document.getElementById('out').textContent='hidden clicked'">Hidden</button>
+<button id="vb" onclick="document.getElementById('out').textContent='visible clicked'">Visible</button>
+<p id="out">idle</p></body></html>`));
+
+test('a page dialog is accepted, does not hang the click, and is reported once in state', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b, html) => {
+  await b.open(html);
+  const clicked = await b.click({ selector: '#dlg' });
+  assert.deepEqual(clicked.dialog, { type: 'alert', message: 'Saved!', accepted: true });
+  assert.equal((await b.state()).dialog, undefined, 'the dialog is reported once');
+}, '<!doctype html><html><head><title>Dialog lab</title></head><body><button id="dlg" onclick="alert(\'Saved!\')">Alert</button></body></html>'));
+
+test('tabs: open a new tab, list, switch, close, and clear errors for a bad tab number', { skip: noBrowser, timeout: 90000 }, () => withBrowser(async (b, html) => {
+  await b.open(html);
+  const second = join(dirname(html), 'second.html');
+  writeFileSync(second, '<!doctype html><html><head><title>Second lab</title></head><body><p>Second page words</p></body></html>');
+  const opened = await b.newTab(second);
+  assert.equal(opened.title, 'Second lab');
+  assert.equal(opened.tabs.length, 2);
+  assert.equal(opened.tabs.find((t) => t.active).index, 1);
+  const listed = await b.tabs();
+  assert.equal(listed.tabs.length, 2);
+  assert.equal(listed.tabs[0].title, 'Ultron test page');
+  const back = await b.switchTab(0);
+  assert.equal(back.title, 'Ultron test page');
+  assert.equal(back.tabs.find((t) => t.active).index, 0);
+  await assert.rejects(b.switchTab(5), /No tab 5\. Open tabs: 2/);
+  await assert.rejects(b.closeTab(3), /No tab 3\. Open tabs: 2/);
+  const closed = await b.closeTab(1);
+  assert.equal(closed.tabs.length, 1);
+  assert.equal(closed.title, 'Ultron test page');
+  const last = await b.closeTab();
+  assert.equal(last.open, false);
+  assert.equal(last.browserClosed, true, 'closing the last tab closes the browser');
+}));
+
+test('back and forward report moved:false when there is nowhere to go, and move when there is history', { skip: noBrowser, timeout: 90000 }, () => withBrowser(async (b, html) => {
+  await b.open(html);
+  const freshBack = await b.back();
+  assert.equal(freshBack.moved, false, 'no going back to the blank start page');
+  assert.equal(freshBack.title, 'Ultron test page', 'the page stays where it was');
+  const freshFwd = await b.forward();
+  assert.equal(freshFwd.moved, false);
+  const second = join(dirname(html), 'next.html');
+  writeFileSync(second, '<!doctype html><html><head><title>Next lab</title></head><body><p>Next page</p></body></html>');
+  await b.open(second);
+  const wentBack = await b.back();
+  assert.equal(wentBack.moved, true);
+  assert.equal(wentBack.title, 'Ultron test page');
+  const wentFwd = await b.forward();
+  assert.equal(wentFwd.moved, true);
+  assert.equal(wentFwd.title, 'Next lab');
+}));
+
+test('scroll says scrolled:false when the page cannot move, and true when it does', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b) => {
+  await b.open('about:blank');
+  await b.evaluate("document.body.innerHTML = '<p>Short page</p>'; 1");
+  const still = await b.scroll({ dy: 600 });
+  assert.equal(still.scrolled, false, 'nothing to scroll on a short page');
+}, '<!doctype html><title>Short</title><body><p>Short page</p></body>'));
+
+test('scroll reports movement on a long page', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b, html) => {
+  await b.open(html);
+  const down = await b.scroll({ dy: 600 });
+  assert.equal(down.scrolled, true);
+  assert.ok(Number(await b.evaluate('window.scrollY')) > 0);
+}));
+
+test('typing into a rich contenteditable field appends at the end, and with clear replaces all text', { skip: noBrowser, timeout: 60000 }, () => withBrowser(async (b, html) => {
+  await b.open(html);
+  await b.type({ selector: '#ed', text: ' world' });
+  assert.equal(await b.evaluate("document.getElementById('ed').innerText.trim()"), 'Hello world');
+  await b.type({ selector: '#ed', text: 'fresh', clear: true });
+  assert.equal(await b.evaluate("document.getElementById('ed').innerText.trim()"), 'fresh');
+  const keyed = await b.press('escape');
+  assert.equal(keyed.open, true, 'an alias key presses without error');
+}, '<!doctype html><html><head><title>Rich lab</title></head><body><div id="ed" contenteditable="true">Hello</div></body></html>'));

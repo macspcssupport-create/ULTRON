@@ -255,6 +255,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   // sheet down only sends a new height, so the strip keeps these for every resize.
   let miniChrome = null;
   let miniDpr = 1;
+  let miniHeight = MINI_MIN_HEIGHT;
   // When the window was maximized or minimized, the first shrink restores it and asks the page
   // to measure again. The pre-strip snapshot waits here (not on disk until the strip is really
   // on) and only for a few seconds, so an abandoned attempt cannot move a later window.
@@ -293,6 +294,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
           chromeW: cw, chromeH: ch, scale: miniDpr, radius: MINI_RADIUS,
           ...(original ? { original } : {}),
         });
+        if (r && r.ok === false) throw new Error(r.error || 'Could not shrink the window to the top strip.');
         if (r && r.remeasure) {
           // The window was maximized or minimized: its browser frame there is not the restored
           // one. The helper restored it so the page can measure again and call back with the
@@ -301,6 +303,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
           return { mini: miniOn, applied: true, remeasure: true, height, bounds: null };
         }
         miniOn = true;
+        miniHeight = height;
         miniPending = null;
         writeMiniFile({ original: original ?? r?.original ?? null, at: Date.now() });
         return { mini: true, applied: true, height, bounds: r?.bounds || null };
@@ -320,12 +323,17 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     try {
       const original = saved?.original ?? pendingOriginal() ?? null;
       const r = await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(original ? { original } : {}) });
+      if (r && (r.ok === false || r.restored === false)) {
+        log(`mini strip off: ${r.error || 'the window was not restored'}`);
+        return { mini: miniOn, applied: false, error: r.error || 'Could not put the window back.' };
+      }
       miniOn = false;
       miniPending = null;
       miniChrome = null;
       miniDpr = 1;
+      miniHeight = MINI_MIN_HEIGHT;
       clearMiniFile();
-      return { mini: false, applied: true, restored: r?.restored !== false, bounds: r?.bounds || null };
+      return { mini: false, applied: true, restored: true, bounds: r?.bounds || null };
     } catch (e) {
       // Keep the snapshot and strip state: the window may still be clipped, so the user can try again
       // (and closing the core will restore it).
@@ -341,7 +349,10 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       // only when the restore really worked (a failure keeps it for the next try or close).
       const run = miniQueue.then(() => computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(leftover.original ? { original: leftover.original } : {}) }, 8000));
       miniQueue = run.then(() => {}, () => {});
-      run.then(() => clearMiniFile()).catch((e) => log(`mini strip restore at start: ${e.message}`));
+      run.then((r) => {
+        if (r && (r.ok === false || r.restored === false)) log(`mini strip restore at start: ${r.error || 'the window was not restored'}`);
+        else clearMiniFile(); // keep the snapshot when the restore failed, for the next try or close
+      }).catch((e) => log(`mini strip restore at start: ${e.message}`));
     }
   }
   // Ultron's sandbox: Windows Sandbox where it has absolute control (Pro/Enterprise/Education).
@@ -513,10 +524,10 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
 
   // A fresh look at sir's screen for a strip request: one picture, or the words on it
   // for a text-only local model. Looking never moves the mouse or presses a key.
-  async function watchShot() {
+  async function watchShot(signal = undefined) {
     if (!computer) return null;
     try {
-      const shot = await computer.act('screenshot', {});
+      const shot = await computer.act('screenshot', { screen: 'all' }, { signal });
       const bytes = readFileSync(shot.path);
       if (!bytes.length || bytes.length > 8 * 1024 * 1024) return null;
       const png = shot.mime === 'image/png' || /\.png$/i.test(String(shot.path));
@@ -526,13 +537,25 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       return null;
     }
   }
-  async function watchWords() {
+  async function watchWords(signal = undefined) {
     if (!computer) return '';
     try {
       // Every screen: in strip mode the window in front is the strip itself, so only
-      // the other screens show what sir is working on.
-      const r = await computer.act('read_text', { all: true });
-      return (r.lines || []).map((l) => String(l.text || '').trim()).filter(Boolean).join('\n').slice(0, 1600);
+      // the other screens show what sir is working on. Lines that overlap the strip
+      // band at the top of the screen are the strip's own words, not sir's work.
+      const r = await computer.act('read_text', { screen: 'all' }, { signal });
+      const band = miniOn ? Math.ceil(miniHeight * miniDpr) : 0;
+      const bandW = Math.ceil(MINI_WIDTH * miniDpr);
+      return (r.lines || []).filter((l) => {
+        const rect = l?.rect;
+        if (!band || !Array.isArray(rect) || rect.length < 4) return true;
+        const x = Number(rect[0]);
+        const y = Number(rect[1]);
+        // Only the strip's own band on the primary monitor (origin 0,0): monitors above
+        // or beside it have negative coordinates and are sir's work too.
+        const inStrip = Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < bandW && y >= 0 && y < band;
+        return !inStrip;
+      }).map((l) => String(l.text || '').trim()).filter(Boolean).join('\n').slice(0, 1600);
     } catch (e) {
       log(`screen watch text: ${e.message}`);
       return '';
@@ -862,7 +885,14 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   function stop(chatId) {
     confirms.cancelChat(chatId);
     const t = active.get(chatId);
-    if (!t || !t.query) return false;
+    if (!t) return false;
+    if (!t.query) {
+      // The turn is still starting (screen watch, toolkit build): abort it before it runs.
+      if (!t.abortController) t.abortController = new AbortController();
+      t.abortController.abort();
+      t.stopped = true;
+      return true;
+    }
     Promise.resolve(t.query.interrupt?.()).catch(() => {});
     setTimeout(() => {
       if (active.get(chatId) === t) t.abortController?.abort();
@@ -918,37 +948,47 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     emit({ type: 'chat', chatId: chat.id, title: chat.title });
     if (body.watch === true || autoWatch) emit({ type: 'watch', on: watch });
     const s = settings.get();
-    active.set(chat.id, {});
+    const turnAc = new AbortController();
+    active.set(chat.id, { abortController: turnAc });
     broadcast({ type: 'mind', chatId: chat.id, touch: [`c:${chat.id}`] });
     broadcast({ type: 'turn', phase: 'start', chatId: chat.id });
     try {
       if (brain.kind === 'local') {
         // Stop aborts the model request and the running tool (both take this signal).
-        const ac = new AbortController();
-        active.set(chat.id, { query: { interrupt: () => ac.abort() }, abortController: ac });
+        active.set(chat.id, { query: { interrupt: () => turnAc.abort() }, abortController: turnAc });
         const kit = await localAgentKit({ chat, s, emit });
+        if (turnAc.signal.aborted) {
+          emit({ type: 'error', code: 'stopped', message: 'Stopped, sir.' });
+          return;
+        }
+        const canUseComputer = Boolean(kit?.toolkit);
         let localText = text;
         let localShown = shownText;
         let screenImage = null;
         if (watch) {
+          const where = canUseComputer ? ' Use the computer tool to look at the screen.' : '';
           if (kit?.caps?.vision) {
             // A vision model sees the strip request's screen picture directly.
-            const shot = await watchShot();
+            const shot = await watchShot(turnAc.signal);
             localText = shot
               ? `${localText}\n\n(Screen watch from the top strip: look at my screen first. The picture shows it right now.)`
-              : `${localText}\n\n(Screen watch from the top strip: the screen picture could not be taken. Look at the screen with the computer tool.)`;
+              : `${localText}\n\n(Screen watch from the top strip: the screen picture could not be taken.${where || ' Say plainly that the screen could not be seen.'})`;
             if (shot) screenImage = shot.data;
           } else {
             // A text-only model (or tools off) gets the words on screen in the prompt.
-            const words = await watchWords();
+            const words = await watchWords(turnAc.signal);
             localText = words
-              ? `${localText}\n\n(Screen watch from the top strip. Words on my screen right now:\n${words}\nLook at the screen with the computer tool to act on it.)`
-              : `${localText}\n\n(Screen watch from the top strip: look at my screen first with the computer tool.)`;
+              ? `${localText}\n\n(Screen watch from the top strip. Words on my screen right now:\n${words}${canUseComputer ? '\nLook at the screen with the computer tool to act on it.' : ''})`
+              : `${localText}\n\n(Screen watch from the top strip: no words were found on the screen.${where || ' Say plainly that the screen could not be seen.'})`;
           }
           if (localShown === undefined) localShown = text; // the chat keeps sir's own words; the screen is context
         }
+        if (turnAc.signal.aborted) {
+          emit({ type: 'error', code: 'stopped', message: 'Stopped, sir.' });
+          return;
+        }
         // The local brain has no session: it rereads the chat each time, so a fresh start's note rides along each time.
-        await localTurn({ chat, text: localText, shownText: localShown, s, emit, signal: ac.signal, kit, screenImage, extraPersona: chat.carry ? carryNote(chat.carry, s.address, { canOpen: Boolean(kit) }) : '' });
+        await localTurn({ chat, text: localText, shownText: localShown, s, emit, signal: turnAc.signal, kit, screenImage, extraPersona: chat.carry ? carryNote(chat.carry, s.address, { canOpen: Boolean(kit) }) : '' });
         return;
       }
       const recap = localRecap(chat.messages, s.address);
@@ -957,12 +997,19 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       let turnShown = shownText;
       if (watch) {
         // Claude sees the screen as an image on this message (and can still use the computer tool).
-        const shot = await watchShot();
-        turnText = `${turnText}\n\n(Look at my screen first.)`;
+        const shot = await watchShot(turnAc.signal);
+        const canUseComputer = Boolean(computer?.helper?.call);
         if (shot) {
+          turnText = `${turnText}\n\n(Look at my screen first. The picture shows it right now.)`;
           attachments.push(shot);
           if (turnShown === undefined) turnShown = text;
+        } else {
+          turnText = `${turnText}\n\n(Screen watch from the top strip: the screen picture could not be taken.${canUseComputer ? ' Use the computer tool to look at the screen.' : ' Say plainly that the screen could not be seen.'})`;
         }
+      }
+      if (turnAc.signal.aborted) {
+        emit({ type: 'error', code: 'stopped', message: 'Stopped, sir.' });
+        return;
       }
       await runTurn({
         chat,
@@ -985,7 +1032,13 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
         activity,
         guardOn: guardIsOn,
         hack: s.hackMode === true,
-        registerTurn: (t) => active.set(chat.id, t),
+        registerTurn: (t) => {
+          active.set(chat.id, t);
+          if (turnAc.signal.aborted) {
+            Promise.resolve(t.query?.interrupt?.()).catch(() => {});
+            t.abortController?.abort?.();
+          }
+        },
       });
       // Once Claude's session holds the carry note, it never needs it again.
       if (carry && chat.sessionId) {
@@ -1676,9 +1729,13 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
     if (computer?.helper?.call && (miniOn || existsSync(miniFile))) {
       const saved = readMiniFile();
       try {
-        await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(saved?.original ? { original: saved.original } : {}) }, 5000);
-        miniOn = false;
-        clearMiniFile();
+        const r = await computer.helper.call('window_frame', { mode: 'restore', title: 'ULTRON', ...(saved?.original ? { original: saved.original } : {}) }, 5000);
+        if (r && (r.ok === false || r.restored === false)) {
+          log(`mini strip restore on close: ${r.error || 'the window was not restored'}`); // keep the snapshot for the next start
+        } else {
+          miniOn = false;
+          clearMiniFile();
+        }
       } catch (e) {
         log(`mini strip restore on close: ${e.message}`); // keep the snapshot for the next start
       }
