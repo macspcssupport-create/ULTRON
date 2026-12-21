@@ -702,6 +702,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
   const digestStore = new DigestStore(join(paths.data, 'digests.json'));
   let haikuQuietUntil = 0; // after a failed Haiku digest (not logged in, offline), wait an hour
   // The demo shares the user's data folder, and its scripted answers must never pass for digests.
+  // signal: the digester's own, for a digest in the background. Without it sir is waiting (Fresh start).
   const digestBrains = ({ localTimeoutMs, signal } = {}) => (demo ? {} : {
     local: {
       available: async () => {
@@ -716,6 +717,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
         const tune = ls.tune || {};
         const caps = await ollamaCaps({ base: ollama.base, fetchFn: ollama.fetchFn, model: s.localModel, timeoutMs: CAPS_TIMEOUT_MS }).catch(() => null);
         const numCtx = s.localTools !== false && caps ? agentContext(tune, caps) : tune.numCtx; // what sir's own replies use
+        if (!signal) digester.giveWay(); // Ollama answers one request at a time: a background digest waits, not sir
         return localSummarize({ base: ollama.base, fetchFn: ollama.fetchFn, model: s.localModel, system: DIGEST_PROMPT, text, tune, numCtx, thinking: caps?.thinking === true, signal, ...(localTimeoutMs ? { timeoutMs: localTimeoutMs } : {}) });
       },
     },
@@ -1524,6 +1526,7 @@ export async function startServer({ dataDir, port = 7777, queryFn, home = os.hom
       if (!LOCAL_MODEL_NAME.test(model)) throw new HttpError(400, 'Pick a local model first.');
       const ls = await localState();
       const size = ls.models.find((x) => x.name === model)?.sizeGB || 0;
+      digester.giveWay(); // sir is waiting: a background digest goes after this
       try {
         return json(res, 200, await localSpeedTest({ base: ollama.base, fetchFn: ollama.fetchFn, model, tune: tuneFor({ ...(ls.hardware || {}), modelGB: size }) }));
       } catch (e) {

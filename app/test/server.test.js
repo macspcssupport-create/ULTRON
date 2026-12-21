@@ -1695,6 +1695,61 @@ test('Fresh start does not wait long on a stuck local brain', async () => {
   }
 });
 
+// The local brain is writing a digest of the quiet chat in the background when sir wants it.
+// Like the real Ollama, this one answers one request at a time, and a dropped request gives up its place.
+async function whileDigesting(fn) {
+  let line = Promise.resolve();
+  let begun;
+  const writing = new Promise((r) => { begun = r; });
+  const seen = { slow: 0, dropped: 0 };
+  const o = await fakeOllama({ 'POST /api/chat': (req, res, body) => {
+    let gone = false;
+    const closed = new Promise((r) => res.on('close', () => { gone = !res.writableFinished; r(); }));
+    line = line.then(async () => {
+      if (!gone && /^Chat: Status report/.test(body.messages[1]?.content || '') && !seen.slow) {
+        seen.slow += 1;
+        begun();
+        await Promise.race([closed, new Promise((r) => setTimeout(r, 5000).unref())]);
+      }
+      if (gone) { seen.dropped += 1; return; }
+      sendJson(res, 200, { message: { role: 'assistant', content: 'Sir asked for a status report on the folder; all is well.' }, eval_count: 20, eval_duration: 1e9, done: true });
+    });
+  } });
+  const dir = mkdtempSync(join(tmpdir(), 'ultron-server-'));
+  let clock = Date.now();
+  const s = await startServer({ dataDir: dir, port: 0, queryFn: fakeQuery(), home: dir, ollama: { base: o.base, detectHardwareFn: () => ({ ramGB: 32, cpuCores: 8, gpu: null }) }, clock: () => clock, freshLocalTimeoutMs: 2000 });
+  const auth = { host: `127.0.0.1:${s.port}`, 'x-ultron-token': s.token, origin: `http://127.0.0.1:${s.port}` };
+  const post = async (path, body) => JSON.parse((await call(s.port, { method: 'POST', path, headers: auth, body })).body.trim().split('\n')[0]);
+  try {
+    await post('/api/settings', { localModel: 'qwen2.5:7b', digests: 'local' });
+    const long = (await post('/api/chat', { text: 'Plan the launch' })).chatId;
+    await post('/api/chat', { chatId: long, text: 'And the draft?' });
+    const quiet = await twoTurns(s, auth);
+    clock += 11 * 60 * 1000;
+    const background = s.digester.tick();
+    await writing;
+    await fn({ s, post, long, quiet, background, seen });
+  } finally {
+    await s.close();
+    await o.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('Fresh start goes ahead of a digest the local brain is writing in the background', () => whileDigesting(async ({ s, post, long, quiet, background }) => {
+  const r = await post('/api/chats/fresh', { chatId: long });
+  assert.equal(r.by, 'local', 'sir is served first');
+  assert.equal(await background, null, 'the background digest gave way');
+  const later = await s.digester.tick();
+  assert.deepEqual([later?.chatId, later?.by], [quiet, 'local'], 'and it is written at the next chance');
+}));
+
+test('the speed test goes ahead of a background digest too', () => whileDigesting(async ({ post, seen }) => {
+  const r = await post('/api/local/test', { model: 'qwen2.5:7b' });
+  assert.equal(r.tokensPerSec, 20);
+  assert.equal(seen.dropped, 1, 'it did not wait for the digest to be finished');
+}));
+
 test('the demo never writes digests: it shares the data folder, and its answers are scripted', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ultron-server-'));
   let haiku = 0;

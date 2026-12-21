@@ -71,6 +71,7 @@
     watcherRunning: new Set(),
     pictures: { list: [], total: 0, loaded: false, loading: false, stale: false, seq: 0, urls: new Map(), timer: null, query: '', favoritesOnly: false, searchTimer: null },
     auth: null,
+    away: false, // the core did not answer the last time this window asked for its state or the sign-in
     recognition: null,
     usage: { turn: null, chat: null },
     improve: false, // the composer's self-improve switch
@@ -2980,8 +2981,19 @@
       renderHud();
       renderUsageToday();
     } catch (e) {
+      state.away = true;
       setStatus('err', 'Core offline');
     }
+  }
+
+  // The core answers again: read what init() could not. The sign-in too, which nothing else asks
+  // for again, or the status line would stay at "Connecting…".
+  async function catchUp() {
+    state.away = false;
+    await refreshState();
+    if (state.away) return; // not yet: the next hello, or the next minute, tries again
+    checkAuth();
+    if (!startupCheck.done) startupCheck();
   }
 
   // The welcome brain's clusters grow with sir's real chats and notes.
@@ -3036,6 +3048,7 @@
       state.authChecked = true;
       renderStatus();
     } catch {
+      state.away = true;
       setStatus('err', 'Core offline');
     }
   }
@@ -3988,7 +4001,7 @@
           if (!line.trim()) continue;
           let ev;
           try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.type === 'hello') setBrowserState(ev.browser || {});
+          if (ev.type === 'hello') { setBrowserState(ev.browser || {}); if (state.away) catchUp(); }
           else if (ev.type === 'browser') setBrowserState(ev);
           else if (ev.type === 'frame') onFrame(ev);
           else if (ev.type === 'computer') { if (!LOOK_ONLY.has(ev.action)) showControls(); }
@@ -4483,6 +4496,7 @@
   async function startupCheck() {
     try {
       const checks = await runDoctor(false);
+      startupCheck.done = true;
       const bad = checks.filter((c) => c.status === 'fail').length;
       if (!bad) return;
       $('#doctorBannerText').textContent = `Systems check: ${bad} thing${bad === 1 ? ' needs' : 's need'} attention.`;
@@ -4777,7 +4791,7 @@
     checkAuth();
     startupCheck();
     (mini.on ? $('#miniInput') : $('#input')).focus();
-    setInterval(refreshState, 60000);
+    setInterval(() => (state.away ? catchUp() : refreshState()), 60000);
   }
 
   window.addEventListener('DOMContentLoaded', init);

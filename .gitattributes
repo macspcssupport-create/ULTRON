@@ -1,0 +1,2 @@
+# macOS and Linux refuse scripts with Windows line endings, whatever this PC's Git does
+*.sh text eol=lf

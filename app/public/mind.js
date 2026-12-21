@@ -271,6 +271,8 @@
       this.wireSpace(onDots);
       window.addEventListener('resize', () => { if (this.isOpen) this.relayout(); });
       document.addEventListener('visibilitychange', () => this.kick());
+      // Held still (paused, or Effects Off) it draws only when told to: HACK MODE turns it red all the same.
+      new MutationObserver(() => { if (this.isOpen) this.kick(true); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-hack'] });
       GL.onChange(() => { this.scene?.destroy(); this.scene = null; this.strands = []; if (this.isOpen) this.relayout(); });
     }
 

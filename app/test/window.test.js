@@ -219,6 +219,40 @@ test('HACK MODE turns the core red, names itself in the Mind, and turns back', {
   if (calm.deep) await page.waitForFunction(() => document.querySelector('#welcomeCore canvas').__brain.rage < 0.05);
 }));
 
+test('the Mind turns red with HACK MODE while it is held still too: paused, or with Effects Off', { skip, timeout: 90000 }, (t) => withWindow({}, async (page) => {
+  // HACK MODE switched somewhere else: this window hears of it
+  const hack = async (on) => {
+    await page.evaluate((v) => fetch('/api/hack', { method: 'POST', headers: { 'X-Ultron-Token': document.querySelector('meta[name="ultron-token"]').content, 'Content-Type': 'application/json' }, body: JSON.stringify({ on: v }) }), on);
+    await page.waitForFunction((v) => document.documentElement.dataset.hack === (v ? 'on' : 'off'), on);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  // how much of the light in the Mind's picture is red
+  const red = () => page.evaluate(() => {
+    const c = window.testMind.canvas;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let r = 0; let all = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; all += d[i] + d[i + 1] + d[i + 2]; }
+    return r / all;
+  });
+  await openMind(page);
+  if (!await page.evaluate(() => window.testMind.deep)) { t.diagnostic('no usable graphics card here: the flat Mind keeps its colors'); return; }
+  const ways = [
+    ['paused', () => page.click('#mindPause'), () => page.click('#mindPause')],
+    ['with Effects Off', () => page.evaluate(() => UltronBrain.setEffects('off')), () => page.evaluate(() => UltronBrain.setEffects('full'))],
+  ];
+  for (const [how, hold, go] of ways) {
+    await hold();
+    const calm = await red();
+    await hack(true);
+    const hot = await red();
+    assert.ok(hot > calm + 0.05, `${how}, it turns red: ${calm.toFixed(2)} to ${hot.toFixed(2)}`);
+    await hack(false);
+    const after = await red();
+    assert.ok(Math.abs(after - calm) < 0.02, `${how}, it turns back: ${calm.toFixed(2)} and then ${after.toFixed(2)}`);
+    await go();
+  }
+}));
+
 test('while Ultron works, the Mind has a Stop button that stops it', { skip, timeout: 60000 }, () => {
   let stopped = false;
   const queryFn = ({ prompt }) => {
@@ -263,6 +297,40 @@ test('a restart covers the whole window, an open Settings too, then reloads it',
   await page.waitForFunction(() => document.elementFromPoint(700, 450)?.closest('#boot')); // it is in front
   await loaded;
   await page.waitForFunction(() => document.getElementById('boot').hidden, null, { timeout: 20000 });
+}));
+
+// The core does not answer the requests that away() names, until the test lets it. When the live
+// channel is not one of them it says nothing at all: no hello, so only the minute's look can help.
+async function reloadWithoutCore(page, away) {
+  const core = { away: true };
+  await page.route('**/api/**', (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (path === '/api/live' && !away(path)) return;
+    if (core.away && away(path)) return r.abort();
+    if (path === '/api/auth') return r.fulfill({ contentType: 'application/json', body: '{"engine":true,"loggedIn":true}' });
+    return r.continue();
+  });
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('statusText').textContent === 'Core offline');
+  return core;
+}
+const caughtUp = async (page) => {
+  await page.waitForFunction(() => /^Online/.test(document.getElementById('statusText').textContent) && document.querySelector('.chat-item'), null, { timeout: 8000 }).catch(() => {});
+  return { says: await page.textContent('#statusText'), chats: await page.locator('.chat-item').count() };
+};
+
+test('a window that could not reach the core catches up as soon as the core answers', { skip, timeout: 60000 }, () => withWindow({}, async (page) => {
+  const core = await reloadWithoutCore(page, () => true);
+  core.away = false;
+  assert.deepEqual(await caughtUp(page), { says: 'Online · Auto', chats: 3 });
+}));
+
+test('a sign-in check that failed at the start is made again at the next minute\'s look', { skip, timeout: 60000 }, () => withWindow({}, async (page) => {
+  await page.clock.install();
+  const core = await reloadWithoutCore(page, (path) => path === '/api/state' || path === '/api/auth');
+  core.away = false;
+  await page.clock.fastForward(61000);
+  assert.deepEqual(await caughtUp(page), { says: 'Online · Auto', chats: 3 });
 }));
 
 // An engine whose replies wait until the test lets them finish.

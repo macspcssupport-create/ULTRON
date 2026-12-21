@@ -1,5 +1,5 @@
-ULTRON v10.14 - your personal AI system, powered by Claude
-==========================================================
+ULTRON v10.14.1 - your personal AI system, powered by Claude
+============================================================
 
 Ultron is Claude (the same engine as Claude Code) running on your own PC, with
 its own look, its own memory, and extra tools for files, research, pictures
@@ -22,7 +22,7 @@ INSTALL (one time, about 5-10 minutes)
 STEP 1 - UNZIP
 1. Right-click the downloaded zip and choose "Extract All...". Pick a
    folder that can stay in place, like Documents, and click Extract (the
-   zip makes a folder such as Documents\ULTRON-v10.14-github). Do not run
+   zip makes a folder such as Documents\ULTRON-v10.14.1-github). Do not run
    Ultron from inside the zip. Windows can make a second folder with
    the same name inside; open folders until you see "INSTALL ULTRON.bat".
 2. Open the extracted folder: it holds "INSTALL ULTRON.bat",
@@ -131,6 +131,25 @@ UPDATING FROM AN OLDER ULTRON
    Systems check. If Start with Windows says it is set to another copy,
    click "Turn on" so Windows starts this one.
 4. Delete the old folder once you are happy.
+
+
+NEW IN v10.14.1
+---------------
+Built on v10.14 with fixes for a few leftover bugs.
+
+- Fresh start, and the speed test of a local model, no longer wait behind a
+  chat digest that the local brain is writing in the background. That digest
+  stops and is written later.
+- The Mind turns red with HACK MODE, and back, also while it is paused or
+  Effects are Off.
+- A window that could not reach Ultron's core catches up by itself as soon as
+  the core answers. Before, it could keep saying "Core offline" for a minute
+  and then stay at "Connecting...".
+- The Mac and Linux scripts in the download have Unix line endings again and
+  are marked as programs. Those systems cannot start scripts with Windows line
+  endings.
+
+- The version is now 10.14.1. Self-upgrades move it to 10.14.2, then higher.
 
 
 NEW IN v10.14
@@ -629,7 +648,7 @@ Self-improve:
 - Settings > Self-improve > "Let me review upgrades first" makes a finished
   upgrade wait for you (Apply & restart, Discard, See changes). The same
   section lists past upgrades and keeps the last 5 versions to roll back to.
-- Each upgrade raises the version by one step (10.14.0, then 10.14.1). Upgrades
+- Each upgrade raises the version by one step (10.14.1, then 10.14.2). Upgrades
   can't add npm packages, and the swap works on Windows only. Your data folder
   (%APPDATA%\Ultron) is never part of an upgrade.
 
